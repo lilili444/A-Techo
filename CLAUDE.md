@@ -16,4 +16,4 @@ Lili 自己用的规划小应用。和一卷磁带（`lilili444/A-Tape`）是**�
 - 改了 `style.css` / `app.js` / `config.js` 要升版本号：`app.js` 的 `APP_VERSION` 和 `index.html` 里的 `?v=`。
 - 统计样式参考 Lili 给的截图：圆角环形图 + 大类 / 小类明细 + “上一段 → 这一段”的对比。这一段没过完时只比同样的进度（`beforeOf()`）。
 - 检查：`python3 -m http.server` 后打开 `/?mock`，手机（390px）和电脑（1280px）宽度各看一眼。
-- 待办：备份（日记的自动备份仓库 `A-Tape-backup` 还不包含 `plan_records`）。
+- **备份**在私人仓库 `lilili444/A-Backup`：`scripts/backup-plan.mjs` 每周一、周四整表备份 `plan_records`，加新字段、新 `store` 不用改它；改表名、新建表才要同步改。`make-plan-restore.mjs` 做恢复用的 .sql。
