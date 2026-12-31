@@ -17,7 +17,7 @@
    时间存 UTC，显示时换成这台设备的当地时间。计时只看开始和结束的时间点，网页关掉也不影响。
    和一卷磁带在同一个域名下：localStorage 如果要用，名字一律以 techo: 开头，免得撞名。
    ============================================================ */
-const APP_VERSION = '0.3.0';   // 和 index.html 里的 ?v= 保持一致
+const APP_VERSION = '0.3.1';   // 和 index.html 里的 ?v= 保持一致
 
 const Store = window.__PLAN_TEST_STORE__ || (() => {
   const cfg = window.JOURNAL_CONFIG || {};
@@ -73,7 +73,7 @@ function toast(text) {
 }
 function errText(e) {
   if (e && /^(PGRST205|PGRST202|42P01)$/.test(e.code)) return '数据库还没设置好：请在 Supabase 的 SQL Editor 里运行 supabase/schema.sql。';
-  if (/fetch|network|load failed/i.test(e && e.message)) return '网络不通，没有存上。';
+  if (/fetch|network|load failed/i.test(e && e.message)) return '网络不通，保存失败。';
   return '出错了：' + ((e && e.message) || '不知道原因');
 }
 
@@ -97,7 +97,7 @@ const state = {
   level: 'week', gat: today0(), open: new Set(),   // 目标：看哪一级、哪一段、展开了哪些
   pick: readPref('pick', { cat: 'work', mode: 'up', mins: 25 }),
 };
-const LOST = { id: '', name: '没有类别', emoji: '', color: COLORS[7] };
+const LOST = { id: '', name: '无类别', emoji: '', color: COLORS[7] };
 const catById = id => state.cats.find(c => c.id === id) || LOST;
 const topOf = c => c.parent ? catById(c.parent) : c;
 const colorOf = c => topOf(c).color || LOST.color;
@@ -138,7 +138,7 @@ async function act(job) {
   document.querySelectorAll('.btn').forEach(b => { b.disabled = true; });
   let ok = false;
   try { await job(); ok = true; await reload(); }
-  catch (e) { toast(ok ? '已经存好了，但没能刷新页面' : errText(e)); }
+  catch (e) { toast(ok ? '已保存，刷新失败' : errText(e)); }
   state.busy = false;
   document.querySelectorAll('.btn').forEach(b => { b.disabled = false; });
   if (ok) render();
@@ -155,6 +155,7 @@ function render() {
     state.today = now;
   }
   document.querySelectorAll('[data-page]').forEach(b => b.setAttribute('aria-current', b.dataset.page === state.page));
+  $('#to-cats').hidden = state.page !== 'timer';
   $('#page-timer').hidden = state.page !== 'timer';
   $('#page-stats').hidden = state.page !== 'stats';
   $('#page-goals').hidden = state.page !== 'goals';
@@ -183,7 +184,7 @@ function renderNow(force) {
   if (catById(p.cat) === LOST || catById(p.cat).off) p.cat = (tops()[0] || catById('phone')).id;
   const c = catById(p.cat), top = topOf(c), sub = kids(top.id);
   box.innerHTML = `
-    <div class="chips">${tops().map(x => chip(x, x === top)).join('')}<button type="button" class="chip plain" data-cats>编辑类别</button></div>
+    <div class="chips">${tops().map(x => chip(x, x === top)).join('')}</div>
     ${sub.length ? `<div class="chips sub">${sub.map(x => chip(x, x === c)).join('')}</div>` : ''}
     <div class="mode">${seg('mode', [['up', '正计时'], ['down', '倒计时']], p.mode)}
     ${p.mode === 'down' ? `<div class="mins">${[5, 15, 25, 45, 60].map(m => `<button type="button" data-mins="${m}" aria-pressed="${m === p.mins}">${m}</button>`).join('')}<label><input id="mins" type="number" inputmode="numeric" min="1" max="720" value="${p.mins}" aria-label="倒计时分钟数">分钟</label></div>` : ''}</div>
@@ -232,7 +233,7 @@ function renderDay() {
       return `<li><button type="button" data-edit="${esc(s.id)}" style="--c:${colorOf(c)}"><span class="t">${hm(from)}${skip ? '' : `<br>${s.end ? hm(new Date(s.end)) : '现在'}`}</span>
         <span class="what">${catName(c)}${s.task ? `<small>${esc(s.task)}</small>` : ''}</span>${skip ? '<span class="stamp">住心</span>' : `<span class="len">${span(endOf(s) - from)}</span>`}</button></li>`;
     }).join('')}</ul>
-    <button type="button" class="link" data-add>补记一条</button>`;
+    <button type="button" class="link" data-add>补记</button>`;
 }
 
 /* ---------- 统计 ---------- */
@@ -312,7 +313,7 @@ function renderStats() {
 /* ---------- 目标 ---------- */
 const LOWER = { year: 'month', month: 'week', week: 'day' };
 const RANK = { year: 3, month: 2, week: 1, day: 0 };
-const TYPES = [['check', '完成就好'], ['count', '数量'], ['time', '时长（从计时里算）'], ['sub', '小目标完成几个'], ['held', '住心次数']];
+const TYPES = [['check', '完成'], ['count', '数量'], ['time', '时长'], ['sub', '小目标'], ['held', '住心']];
 const dateKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const keyDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
 const goalById = id => state.goals.find(g => g.id === id);
@@ -360,7 +361,7 @@ function goalHTML(g, nested) {
       ${up && !nested ? `<button type="button" data-goup="${esc(up.id)}">↑ ${esc(up.title)}${up.type === 'check' ? '' : `（${num(upP.now)}/${num(upP.all)}）`}</button>` : ''}
       ${LOWER[g.level] ? sub.length ? `<button type="button" data-fold="${esc(g.id)}" aria-expanded="${open}">小目标 ${sub.filter(isDone).length}/${sub.length} ${open ? '▴' : '▾'}</button>` : '' : ''}
       ${LOWER[g.level] && !done ? `<button type="button" data-split="${esc(g.id)}">拆分</button>` : ''}
-      ${g.type === 'time' && !g.max && !done ? `<button type="button" data-gotime="${esc(g.id)}">去计时</button>` : ''}
+      ${g.type === 'time' && !g.max && !done ? `<button type="button" data-gotime="${esc(g.id)}">计时</button>` : ''}
       ${late ? `<button type="button" data-tonow="${esc(g.id)}">移到${NOW_NAME[g.level]}</button>` : ''}</div>
     ${open && sub.length ? `<ul class="goals kids">${sub.map(x => goalHTML(x, true)).join('')}</ul>` : ''}</li>`;
 }
@@ -383,20 +384,20 @@ function splitGoal(id) {   // 拆小：往下一级，时间放在现在；现�
 }
 function openGoal(g, isNew) {
   const box = $('#goal'), hasSub = subGoals(g).length > 0;
-  box.innerHTML = `<h2>${isNew ? '新目标' : '修改目标'}</h2><form class="form" novalidate>
+  box.innerHTML = `<h2>${isNew ? '新目标' : '目标'}</h2><form class="form" novalidate>
     <label>名字<input name="title" maxlength="80" autocomplete="off" value="${esc(g.title)}"></label>
-    <div class="pair even"><label>级别<select name="level">${[['year', '年目标'], ['month', '月目标'], ['week', '周目标'], ['day', '日目标']].map(([v, t]) => `<option value="${v}" ${v === g.level ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <div class="pair even"><label>级别<select name="level">${[['year', '年'], ['month', '月'], ['week', '周'], ['day', '日']].map(([v, t]) => `<option value="${v}" ${v === g.level ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label><span class="when"></span><input name="at" type="date" value="${g.at}"></label></div>
-    <label>怎么算进度<select name="type">${TYPES.map(([v, t]) => `<option value="${v}" ${v === g.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label>进度<select name="type">${TYPES.map(([v, t]) => `<option value="${v}" ${v === g.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <div class="pair even" data-for="count time held"><label><span class="goal-n"></span><input name="target" type="number" inputmode="decimal" min="0" step="any" value="${g.target ?? ''}"></label>
       <label data-for="count">单位<input name="unit" maxlength="8" autocomplete="off" value="${esc(g.unit)}"></label></div>
-    <label data-for="count">${hasSub ? '已完成（不算小目标的）' : '已完成'}<input name="value" type="number" inputmode="decimal" min="0" step="any" value="${g.value || 0}"></label>
-    <label class="tickbox" data-for="time"><input name="max" type="checkbox" ${g.max ? 'checked' : ''}>不超过这个时间</label>
-    <label>类别<select name="cat"><option value="">无</option>${catOptions(g.cat || 'none').replace('<option value="">没有类别</option>', '')}</select></label>
-    <label>属于哪个大目标<select name="parent"></select></label>
+    <label data-for="count">${hasSub ? '已完成（小目标除外）' : '已完成'}<input name="value" type="number" inputmode="decimal" min="0" step="any" value="${g.value || 0}"></label>
+    <label class="tickbox" data-for="time"><input name="max" type="checkbox" ${g.max ? 'checked' : ''}>上限</label>
+    <label>类别<select name="cat"><option value="">无</option>${catOptions(g.cat || 'none').replace('<option value="">无</option>', '')}</select></label>
+    <label>上级目标<select name="parent"></select></label>
     <label data-for="add"><span class="add-n"></span><input name="add" type="number" inputmode="decimal" min="0" step="any" value="${g.add ?? 1}"></label>
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-close>不改了</button></div>
+    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-close>取消</button></div>
     ${isNew ? '' : '<button type="button" class="btn danger" data-del>删除</button>'}</form>`;
   const f = box.querySelector('form'), el = f.elements, err = t => { f.querySelector('.err').textContent = t; };
   let parent = g.parent || '';
@@ -408,7 +409,7 @@ function openGoal(g, isNew) {
     const ups = state.goals.filter(x => x.id !== g.id && RANK[x.level] > RANK[level] && (x.id === parent || (goalSpan(x)[0] < b && goalSpan(x)[1] > a)));
     el.parent.innerHTML = '<option value="">无</option>' + ups.map(x => `<option value="${esc(x.id)}" ${x.id === parent ? 'selected' : ''}>${shortSpan(x)} ${esc(x.title)}</option>`).join('');
     const up = goalById(el.parent.value), add = up && up.type === 'count' && !sameUnit({ type, unit: el.unit.value.trim() }, up);
-    if (add) f.querySelector('.add-n').textContent = `完成后，“${up.title}”加几${up.unit ? `（${up.unit}）` : ''}`;
+    if (add) f.querySelector('.add-n').textContent = `完成后上级增加${up.unit ? `（${up.unit}）` : ''}`;
     f.querySelectorAll('[data-for]').forEach(x => { const w = x.dataset.for.split(' '); x.hidden = !(w.includes(type) || (add && w.includes('add'))); });
   };
   f.onchange = ev => { if (ev.target === el.parent) parent = el.parent.value; sync(); };
@@ -419,18 +420,18 @@ function openGoal(g, isNew) {
     const type = el.type.value, level = el.level.value, target = +el.target.value, title = el.title.value.trim();
     if (!title) return err('请填名字。');
     if (!el.at.value) return err('请选日期。');
-    if (['count', 'time', 'held'].includes(type) && !(target > 0)) return err('目标要填一个大于 0 的数。');
-    if (type === 'time' && !el.cat.value) return err('时长要从计时里算，请选一个类别。');
-    if (hasSub && subGoals(g).some(x => RANK[x.level] >= RANK[level])) return err('它下面还有同级或更大的小目标，不能改成这一级。');
+    if (['count', 'time', 'held'].includes(type) && !(target > 0)) return err('目标要大于 0。');
+    if (type === 'time' && !el.cat.value) return err('请选类别。');
+    if (hasSub && subGoals(g).some(x => RANK[x.level] >= RANK[level])) return err('级别要高于它的小目标。');
     const obj = { ...g, title, type, level, at: dateKey(periodOf(level, keyDate(el.at.value))[0]), cat: el.cat.value || null, parent: el.parent.value || null,
       target: type === 'check' || type === 'sub' ? null : target, unit: type === 'count' ? el.unit.value.trim() : '', value: type === 'count' ? Math.max(0, +el.value.value || 0) : 0,
       max: type === 'time' && el.max.checked, add: Math.max(0, el.add.value === '' ? 1 : +el.add.value) };
-    if (await act(() => putGoal(obj))) { if (obj.parent) state.open.add(obj.parent); box.close(); render(); } else err('没有存上，内容还在，可以再点一次保存。');
+    if (await act(() => putGoal(obj))) { if (obj.parent) state.open.add(obj.parent); box.close(); render(); } else err('保存失败，内容还在，请重试。');
   };
   const del = f.querySelector('[data-del]');
   if (del) del.onclick = async () => {
-    if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = hasSub ? '再点一次就删除（小目标会留下）' : '再点一次就删除，找不回来'; return; }
-    if (await act(() => Store.del('goals', g.id))) { box.close(); toast('删掉了'); }
+    if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = hasSub ? '确认删除（保留小目标）' : '确认删除'; return; }
+    if (await act(() => Store.del('goals', g.id))) { box.close(); toast('已删除'); }
   };
   box.showModal();
 }
@@ -446,15 +447,15 @@ async function goalAct(g, next) {
 function openPlus(g) {
   const box = $('#goal'), p = progress(g);
   box.innerHTML = `<h2>${esc(g.title)}</h2><form class="form" novalidate>
-    <label>加多少${g.unit ? `（${esc(g.unit)}）` : ''}<input name="n" type="number" inputmode="decimal" min="0" step="any" value="1"></label>
+    <label>数量${g.unit ? `（${esc(g.unit)}）` : ''}<input name="n" type="number" inputmode="decimal" min="0" step="any" value="1"></label>
     <p class="soft">${num(p.now)} / ${num(p.all)} ${esc(p.unit)}</p><p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">加上</button><button type="button" class="btn" data-close>取消</button></div></form>`;
+    <div class="btns"><button type="submit" class="btn main">确定</button><button type="button" class="btn" data-close>取消</button></div></form>`;
   const f = box.querySelector('form');
   f.onsubmit = async ev => {
     ev.preventDefault();
     const n = +f.elements.n.value;
-    if (!(n > 0)) { f.querySelector('.err').textContent = '请填一个大于 0 的数。'; return; }
-    if (await goalAct(g, { ...g, value: (g.value || 0) + n })) box.close(); else f.querySelector('.err').textContent = '没有存上，可以再点一次。';
+    if (!(n > 0)) { f.querySelector('.err').textContent = '数量要大于 0。'; return; }
+    if (await goalAct(g, { ...g, value: (g.value || 0) + n })) box.close(); else f.querySelector('.err').textContent = '保存失败，请重试。';
   };
   box.showModal(); f.elements.n.select();
 }
@@ -510,7 +511,7 @@ async function doTimer(what) {
 /* ---------- 修改 / 补记 / 删除 ---------- */
 function catOptions(cur) {
   const opt = (c, pre) => c.off && c.id !== cur ? '' : `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${pre}${catName(c)}</option>`;
-  return (catById(cur) === LOST ? '<option value="">没有类别</option>' : '') + tops(true).map(t => opt(t, '') + kids(t.id, true).map(c => opt(c, '\u3000')).join('')).join('');
+  return (catById(cur) === LOST ? '<option value="">无</option>' : '') + tops(true).map(t => opt(t, '') + kids(t.id, true).map(c => opt(c, '\u3000')).join('')).join('');
 }
 function openEdit(id) {
   const old = state.sessions.find(s => s.id === id), live = !!old && !old.end;
@@ -522,10 +523,10 @@ function openEdit(id) {
     ${skip ? '' : `<label>类别<select name="cat">${catOptions(cat)}</select></label>`}
     <label>备注<input name="task" maxlength="200" autocomplete="off" value="${esc(old ? old.task : '')}"></label>
     <label>${skip ? '时间' : '开始'}<input name="from" type="datetime-local" value="${localInput(from)}"></label>
-    ${skip ? '' : `<label>结束${live ? '（空着就是还在计时）' : ''}<input name="to" type="datetime-local" value="${to ? localInput(to) : ''}"></label>`}
+    ${skip ? '' : `<label>结束<input name="to" type="datetime-local" value="${to ? localInput(to) : ''}"></label>`}
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-close>不改了</button></div>
-    ${old ? '<button type="button" class="btn danger" data-del>删除这条</button>' : ''}</form>`;
+    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-close>取消</button></div>
+    ${old ? '<button type="button" class="btn danger" data-del>删除</button>' : ''}</form>`;
   const f = box.querySelector('form'), err = t => { f.querySelector('.err').textContent = t; };
   // 没动过的时间保留原来的秒数
   const read = (name, d) => { const v = f.elements[name].value; return !v ? null : d && v === localInput(d) ? d : new Date(v); };
@@ -538,12 +539,12 @@ function openEdit(id) {
     if (b && !skip && b <= a) return err('结束要比开始晚。');
     const id2 = skip ? cat : f.elements.cat.value;
     const obj = { ...(old || make(id2)), kind: skip ? 'skip' : id2 === 'phone' ? 'scroll' : 'timer', cat: id2, task: f.elements.task.value.trim(), start: a.toISOString(), end: b ? b.toISOString() : null, updatedAt: new Date().toISOString() };
-    if (await act(() => Store.put('sessions', obj))) box.close(); else err('没有存上，内容还在，可以再点一次保存。');
+    if (await act(() => Store.put('sessions', obj))) box.close(); else err('保存失败，内容还在，请重试。');
   };
   const del = f.querySelector('[data-del]');
   if (del) del.onclick = async () => {
-    if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = '再点一次就删除，找不回来'; return; }
-    if (await act(() => Store.del('sessions', id))) { box.close(); toast('删掉了'); }
+    if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = '确认删除'; return; }
+    if (await act(() => Store.del('sessions', id))) { box.close(); toast('已删除'); }
   };
   box.showModal();
 }
@@ -551,22 +552,91 @@ function openEdit(id) {
 /* ---------- 编辑类别 ---------- */
 const saveCats = list => act(() => Store.put('meta', { id: 'cats', list, updatedAt: new Date().toISOString() }));
 function openCats() {
-  const box = $('#cats'), row = c => `<button type="button" class="cat-row${c.parent ? ' kid' : ''}${c.off ? ' off' : ''}" data-editcat="${esc(c.id)}">${c.parent ? '' : `<i class="dot" style="background:${colorOf(c)}"></i>`}<span>${catName(c)}</span>${c.off ? '<span class="soft">已停用</span>' : ''}</button>`;
-  box.innerHTML = `<h2>类别</h2><div>${tops(true).map(t => row(t) + kids(t.id, true).map(row).join('')).join('')}</div>
-    <div class="btns gap"><button type="button" class="btn main" data-editcat="">新类别</button><button type="button" class="btn" data-close>关闭</button></div>`;
+  const box = $('#cats'), row = c => `<div class="cat-line"><button type="button" class="cat-row${c.off ? ' off' : ''}" data-editcat="${esc(c.id)}">${c.parent ? '' : `<i class="dot" style="background:${colorOf(c)}"></i>`}<span>${catName(c)}</span>${c.off ? '<span class="soft">停用</span>' : ''}</button><button type="button" class="grip" aria-label="拖动排序：${esc(c.name)}"></button></div>`;
+  box.innerHTML = `<h2>类别</h2><div class="cat-list" id="cat-list">${tops(true).map(t => `<div class="cat-item" data-id="${esc(t.id)}" ${t.off ? 'data-off' : ''}>${row(t)}<div class="cat-kids">${kids(t.id, true).map(c => `<div class="cat-item kid" data-id="${esc(c.id)}">${row(c)}</div>`).join('')}</div></div>`).join('')}</div>
+    <div class="btns gap"><button type="button" class="btn" data-editcat="" aria-label="新类别"><span class="plus">+</span></button><button type="button" class="btn" data-close>关闭</button></div>`;
   if (!box.open) box.showModal();
 }
+// 拖完以后，按页面上的样子存顺序和所属大类
+async function saveCatOrder() {
+  const list = [], add = (el, parent) => { const c = catById(el.dataset.id); list.push(c.parent === parent ? c : { ...c, parent }); };
+  document.querySelectorAll('#cat-list > .cat-item').forEach(t => { add(t); t.querySelectorAll('.cat-item').forEach(k => add(k, t.dataset.id)); });
+  if (list.length === state.cats.length && JSON.stringify(list) !== JSON.stringify([...state.cats.filter(c => !c.parent).flatMap(t => [t, ...kids(t.id, true)])])) { if (!await saveCats(list)) openCats(); }
+}
+/* 按住把手上下拖。拖的那一条自己不动位置（只是浮起来跟着手指），动的是占位的空格 gap；松手才放进去，
+   因为 iPhone 上正在按着的元素一旦被挪动，后面的触摸就收不到了。大类连着小类一起走，小类可以拖到别的大类里。 */
+let dragCat = null;
+document.addEventListener('pointerdown', ev => {
+  const grip = ev.target.closest('.grip');
+  if (!grip || dragCat || state.busy || ev.button) return;
+  ev.preventDefault();
+  const el = grip.closest('.cat-item'), r = el.getBoundingClientRect(), gap = document.createElement('div');
+  gap.className = 'cat-gap'; gap.style.height = r.height + 'px';
+  el.before(gap);
+  Object.assign(el.style, { width: r.width + 'px', left: r.left + 'px', top: r.top + 'px' });
+  el.classList.add('dragging');
+  dragCat = { el, gap, id: ev.pointerId, dy: ev.clientY - r.top, y: ev.clientY, half: grip.closest('.cat-line').offsetHeight / 2 };
+  const roll = () => {   // 拖到窗口边上时自动滚动
+    if (!dragCat) return;
+    const box = $('#cats'), b = box.getBoundingClientRect(), v = dragCat.y < b.top + 50 ? -7 : dragCat.y > b.bottom - 50 ? 7 : 0, was = box.scrollTop;
+    if (v) { box.scrollTop += v; if (box.scrollTop !== was) placeCat(); }
+    requestAnimationFrame(roll);
+  };
+  requestAnimationFrame(roll);
+});
+function placeCat() {
+  const { el, gap, y, dy, half } = dragCat, at = y - dy + half, kid = el.classList.contains('kid');
+  el.style.top = y - dy + 'px';
+  let zone = $('#cat-list');
+  if (kid) {
+    const all = [...zone.children].filter(t => !('off' in t.dataset) || t.contains(el));
+    zone = (all.filter(t => t.getBoundingClientRect().top <= at).pop() || all[0]).querySelector('.cat-kids');
+  }
+  const sibs = [...zone.children].filter(x => x !== el && x !== gap);
+  const next = sibs.find(x => { const b = x.getBoundingClientRect(); return at < b.top + b.height / 2; }) || null;
+  let after = gap.nextElementSibling;
+  if (after === el) after = el.nextElementSibling;
+  if (gap.parentNode === zone && after === next) return;   // 位置没变
+  const others = [...document.querySelectorAll('#cat-list .cat-item')].filter(x => x !== el && !el.contains(x)), was = others.map(x => x.offsetTop);
+  zone.insertBefore(gap, next);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  others.forEach((x, i) => {   // 让位的那几条滑过去
+    const d = was[i] - x.offsetTop;
+    if (!d || (x.classList.contains('kid') && others.includes(x.parentNode.parentNode) && was[others.indexOf(x.parentNode.parentNode)] - x.parentNode.parentNode.offsetTop === d)) return;
+    x.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+  });
+}
+document.addEventListener('pointermove', ev => { if (dragCat && ev.pointerId === dragCat.id) { dragCat.y = ev.clientY; placeCat(); } });
+const dropCat = ev => {
+  if (!dragCat || ev.pointerId !== dragCat.id) return;
+  const { el, gap } = dragCat;
+  dragCat = null;
+  if (ev.type === 'pointerup') gap.replaceWith(el); else gap.remove();
+  el.classList.remove('dragging'); el.removeAttribute('style');
+  if (ev.type === 'pointerup') saveCatOrder();
+};
+document.addEventListener('pointerup', dropCat);
+document.addEventListener('pointercancel', dropCat);
+document.addEventListener('keydown', ev => {   // 键盘：选中把手后按上下键
+  const grip = ev.target.closest && ev.target.closest('.grip'), up = ev.key === 'ArrowUp';
+  if (!grip || (!up && ev.key !== 'ArrowDown')) return;
+  ev.preventDefault();
+  const el = grip.closest('.cat-item'), to = up ? el.previousElementSibling : el.nextElementSibling;
+  if (!to || state.busy) return;
+  if (up) to.before(el); else to.after(el);
+  grip.focus(); saveCatOrder();
+});
 function openCat(id) {
   const old = id ? catById(id) : null, box = $('#cats'), c = old || { name: '', emoji: '', color: COLORS[tops(true).length % COLORS.length] };
-  const hasKids = !!old && kids(id, true).length > 0, sibs = old ? (old.parent ? kids(old.parent, true) : tops(true)) : [], pos = sibs.indexOf(old);
+  const hasKids = !!old && kids(id, true).length > 0;
   let color = c.color || colorOf(c);
-  box.innerHTML = `<h2>${old ? '修改类别' : '新类别'}</h2><form class="form" novalidate>
+  box.innerHTML = `<h2>${old ? '类别' : '新类别'}</h2><form class="form" novalidate>
     <div class="pair"><label>图标<input name="emoji" maxlength="8" autocomplete="off" value="${esc(c.emoji)}"></label><label>名字<input name="name" maxlength="20" autocomplete="off" value="${esc(c.name)}"></label></div>
-    ${hasKids ? '' : `<label>放在<select name="parent"><option value="">单独一个大类</option>${tops().filter(t => t !== old).map(t => `<option value="${esc(t.id)}" ${c.parent === t.id ? 'selected' : ''}>${catName(t)} 下面</option>`).join('')}</select></label>`}
+    ${hasKids ? '' : `<label>大类<select name="parent"><option value="">无</option>${tops().filter(t => t !== old).map(t => `<option value="${esc(t.id)}" ${c.parent === t.id ? 'selected' : ''}>${catName(t)}</option>`).join('')}</select></label>`}
     <div class="swatches" role="group" aria-label="颜色">${COLORS.map((x, i) => `<button type="button" data-color="${x}" aria-label="颜色 ${i + 1}" aria-pressed="${x === color}" style="background:${x}"></button>`).join('')}</div>
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-cats>返回</button></div>
-    ${old ? `<div class="btns"><button type="button" class="btn" data-move="-1" ${pos < 1 ? 'hidden' : ''}>往前移</button><button type="button" class="btn" data-move="1" ${pos === sibs.length - 1 ? 'hidden' : ''}>往后移</button>${id === 'phone' || kids(id).some(x => x.id === 'phone') ? '' : `<button type="button" class="btn" data-off>${old.off ? '重新启用' : '停用'}</button>`}</div>` : ''}</form>`;
+    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-cats>取消</button></div>
+    ${!old || id === 'phone' || kids(id).some(x => x.id === 'phone') ? '' : `<button type="button" class="btn" data-off>${old.off ? '启用' : '停用'}</button>`}</form>`;
   const f = box.querySelector('form'), sw = f.querySelector('.swatches'), sync = () => { sw.hidden = !!(f.elements.parent && f.elements.parent.value); };
   sync();
   f.onchange = sync;
@@ -579,10 +649,6 @@ function openCat(id) {
     const obj = { ...(old || { id: uid() }), name, emoji: f.elements.emoji.value.trim(), color, parent: parent || undefined };
     save(old ? state.cats.map(x => x === old ? obj : x) : [...state.cats, obj]);
   };
-  f.querySelectorAll('[data-move]').forEach(b => { b.onclick = () => {
-    const other = sibs[pos + +b.dataset.move];
-    save(state.cats.map(x => x === old ? other : x === other ? old : x));
-  }; });
   const off = f.querySelector('[data-off]');
   if (off) off.onclick = () => save(state.cats.map(x => x === old ? { ...x, off: !old.off } : x));
 }
@@ -635,7 +701,7 @@ document.addEventListener('click', async ev => {
   else if (b.id === 'open-setup') openSetup();
   else if ('close' in d) b.closest('dialog').close();
   else if ('token' in d) { b.disabled = true; try { openSetup(await Store.newToken()); } catch (e) { b.disabled = false; toast(errText(e)); } }
-  else if (d.copy) { try { await navigator.clipboard.writeText(d.copy); toast('复制好了'); } catch (e) { toast('没能复制，请长按文字手动复制'); } }
+  else if (d.copy) { try { await navigator.clipboard.writeText(d.copy); toast('已复制'); } catch (e) { toast('复制失败，请长按文字复制'); } }
 });
 const savePick = () => { writePref('pick', state.pick); renderNow(); };
 document.addEventListener('input', ev => { if (ev.target.id === 'mins') { state.pick.mins = Math.round(+ev.target.value); writePref('pick', state.pick); $('#now').dataset.key = JSON.stringify([state.pick, state.cats]); document.querySelectorAll('[data-mins]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.mins === state.pick.mins)); } });
@@ -645,7 +711,7 @@ document.addEventListener('keydown', ev => { if ((ev.target.id === 'task' || ev.
 function notice(text) { $('#notice').hidden = !text; $('#notice').firstElementChild.textContent = text || ''; }
 async function enter() {
   $('#login').hidden = true; notice('正在打开……');
-  try { await reload(); } catch (e) { notice(errText(e).replace('，没有存上', '，请刷新页面再试')); return; }
+  try { await reload(); } catch (e) { notice(errText(e).replace('，保存失败', '，请刷新页面')); return; }
   notice(''); $('#book').hidden = false; $('#version').textContent = 'v' + APP_VERSION;
   render();
 }
