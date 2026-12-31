@@ -6,7 +6,7 @@
 -- ============================================================
 
 -- 1. 数据表：写法和 records 一样，每条一行，内容是 JSON ----------
--- store 是种类：sessions 计时。以后的目标、习惯也放这里，不用再改表
+-- store 是种类：sessions 计时 / meta 类别设置。以后的目标、习惯也放这里，不用再改表
 create table if not exists public.plan_records (
   user_id    uuid        not null default auth.uid() references auth.users (id) on delete cascade,
   store      text        not null,
@@ -54,7 +54,8 @@ grant execute on function public.plan_new_token() to authenticated;
 
 -- 3. 快捷指令调用的开关 ---------------------------------------
 -- 拿着口令只能做这四件事，读不到日记，也读不到以前的计时：
---   status 现在有没有在计时 / start 开始 / stop 停止 / skip 忍住了，没刷
+--   status 现在是不是在玩手机 / start 开始 / stop 停止 / skip 住心，没玩
+-- 只管“玩手机”。正在记别的（比如学习）时点了 start，会先把那一个停掉，再开始记玩手机（v0.2）
 create or replace function public.plan_timer(p_token text, p_action text, p_task text default '') returns json
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -72,6 +73,15 @@ begin
 
   select * into cur from public.plan_records
     where user_id = me and store = 'sessions' and data->>'end' is null for update;
+  if cur.data->>'kind' is distinct from 'scroll' then
+    if cur.id is not null and p_action = 'start' then
+      update public.plan_records set updated_at = now(), data = data || jsonb_build_object('updatedAt', ts, 'end',
+        case when data->>'mode' = 'down' and (data->>'start')::timestamptz + (data->>'target')::int * interval '1 minute' < now()   -- 倒计时早就到点了
+          then to_char(((data->>'start')::timestamptz + (data->>'target')::int * interval '1 minute') at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') else ts end)
+        where user_id = me and store = 'sessions' and id = cur.id;
+    end if;
+    cur := null;
+  end if;
 
   if p_action = 'status' then
     return json_build_object('state', case when cur.id is null then 'idle' else 'running' end, 'message', '');
@@ -81,7 +91,7 @@ begin
     update public.plan_records set data = data || jsonb_build_object('end', ts, 'updatedAt', ts), updated_at = now()
       where user_id = me and store = 'sessions' and id = cur.id;
     mins := greatest(0, round(extract(epoch from now() - (cur.data->>'start')::timestamptz) / 60))::int;
-    msg := '刷了 ' || case when mins < 1 then '不到 1 分钟' when mins < 60 then mins || ' 分钟'
+    msg := '玩了 ' || case when mins < 1 then '不到 1 分钟' when mins < 60 then mins || ' 分钟'
       else (mins / 60) || ' 小时 ' || (mins % 60) || ' 分钟' end;
     if coalesce(cur.data->>'task', '') <> '' then msg := msg || '。去做：' || (cur.data->>'task'); end if;
     return json_build_object('state', 'idle', 'message', msg);
@@ -89,16 +99,16 @@ begin
   elsif p_action = 'start' then
     if cur.id is null then
       insert into public.plan_records (user_id, store, id, data) values (me, 'sessions', rid, jsonb_build_object(
-        'id', rid, 'kind', 'scroll', 'task', task, 'start', ts, 'end', null, 'createdAt', ts, 'updatedAt', ts))
+        'id', rid, 'kind', 'scroll', 'cat', 'phone', 'task', task, 'start', ts, 'end', null, 'createdAt', ts, 'updatedAt', ts))
       on conflict do nothing;
     end if;
     return json_build_object('state', 'running', 'message', '开始计时了，放下手机时再点一下');
 
   elsif p_action = 'skip' then
     insert into public.plan_records (user_id, store, id, data) values (me, 'sessions', rid, jsonb_build_object(
-      'id', rid, 'kind', 'skip', 'task', task, 'start', ts, 'end', ts, 'createdAt', ts, 'updatedAt', ts));
+      'id', rid, 'kind', 'skip', 'cat', 'phone', 'task', task, 'start', ts, 'end', ts, 'createdAt', ts, 'updatedAt', ts));
     return json_build_object('state', case when cur.id is null then 'idle' else 'running' end,
-      'message', '忍住了一次' || case when task <> '' then '！去做：' || task else '！' end);
+      'message', '住心 +1' || case when task <> '' then '。去做：' || task else '' end);
   end if;
   return json_build_object('state', 'error', 'message', '不认识的动作：' || coalesce(p_action, ''));
 end $$;

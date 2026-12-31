@@ -1,13 +1,18 @@
 /* ============================================================
-   一本手账 · 程序逻辑。第一版：拖延计时
+   一本手账 · 程序逻辑：计时 + 统计
    ------------------------------------------------------------
    Store：唯一和 Supabase 打交道的地方（plan_records 表，见 supabase/schema.sql）。
-   一条计时：{ id, kind: 'scroll' 刷了 | 'skip' 忍住了, task 本来要做什么,
+   sessions 一条计时：{ id, kind: 'timer' 普通 | 'scroll' 玩手机 | 'skip' 住心（想玩手机但没玩；归在玩手机下面，只算次数）,
+              cat 类别 id（玩手机的固定是 'phone'，v0.1 的旧记录没有这个字段）, task 备注,
+              mode: 'up' 正计时 | 'down' 倒计时, target 倒计时的分钟数,
               start, end（null = 正在计时；skip 的 start 和 end 一样）, createdAt, updatedAt }
+   meta 里 id 是 'cats' 的一条放全部类别：{ id: 'cats', list: [{ id, name, emoji, color, parent, off }] }
+              parent 是大类的 id（大类没有）；小类跟大类的颜色；off = 停用（以前的记录还在）
+   倒计时到点就算结束（end = start + target），网页当时没开着，下次打开时补上。
    时间存 UTC，显示时换成这台设备的当地时间。计时只看开始和结束的时间点，网页关掉也不影响。
    和一卷磁带在同一个域名下：localStorage 如果要用，名字一律以 techo: 开头，免得撞名。
    ============================================================ */
-const APP_VERSION = '0.1.0';   // 和 index.html 里的 ?v= 保持一致
+const APP_VERSION = '0.2.0';   // 和 index.html 里的 ?v= 保持一致
 
 const Store = window.__PLAN_TEST_STORE__ || (() => {
   const cfg = window.JOURNAL_CONFIG || {};
@@ -45,16 +50,17 @@ const sameDay = (a, b) => dayStart(a).getTime() === dayStart(b).getTime();
 const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const md = d => `${d.getMonth() + 1}月${d.getDate()}日`;
 const localInput = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${hm(d)}`;
-function span(ms, short) {
+function span(ms) {
   const m = Math.round(ms / 60000);
-  if (ms > 0 && m < 1) return short ? '<1分' : '不到 1 分钟';
-  if (m < 60) return short ? `${m}分` : `${m} 分钟`;
-  return short ? `${Math.floor(m / 60)}:${pad(m % 60)}` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+  if (ms > 0 && m < 1) return '不到 1 分钟';
+  return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
 }
 function clock(ms) {
   const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600);
   return (h ? h + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60);
 }
+const readPref = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem('techo:' + k)) }; } catch (e) { return d; } };
+const writePref = (k, v) => { try { localStorage.setItem('techo:' + k, JSON.stringify(v)); } catch (e) { /* 存不了就算了 */ } };
 let toastTimer;
 function toast(text) {
   const t = $('#toast'); t.textContent = text; t.hidden = false;
@@ -67,23 +73,57 @@ function errText(e) {
 }
 
 /* ---------- 数据 ---------- */
-const state = { sessions: [], day: dayStart(new Date()), today: dayStart(new Date()), busy: false };
-const running = () => state.sessions.find(s => s.kind === 'scroll' && !s.end);
-// 某一天里刷手机的时间段；跨过半夜的切成两天
-function dayParts(day) {
-  const a = day.getTime(), b = addDays(day, 1).getTime();
-  return state.sessions.filter(s => s.kind === 'scroll').map(s => ({
-    from: Math.max(a, Date.parse(s.start)), to: Math.min(b, s.end ? Date.parse(s.end) : Date.now()),
-  })).filter(p => p.to > p.from);
-}
-const dayTotal = day => dayParts(day).reduce((n, p) => n + p.to - p.from, 0);
-const daySkips = day => state.sessions.filter(s => s.kind === 'skip' && sameDay(new Date(s.start), day)).length;
-const dayList = day => state.sessions.filter(s => {
-  const a = day.getTime(), b = addDays(day, 1).getTime(), from = Date.parse(s.start), to = s.end ? Date.parse(s.end) : Date.now();
-  return from < b && (from >= a || to > a);
-}).sort((x, y) => y.start.localeCompare(x.start));
+const COLORS = ['#6fa564', '#c05f45', '#e58bb5', '#3f8fbf', '#e8962a', '#8f74cf', '#a8921f', '#9a9a9a'];
+const DEFAULT_CATS = [
+  { id: 'work', name: '学习', emoji: '📖', color: COLORS[1] },
+  { id: 'make', name: '创作', emoji: '🎨', color: COLORS[4] },
+  { id: 'body', name: '身体', emoji: '🌿', color: COLORS[0] },
+  { id: 'sleep', name: '睡眠', emoji: '🛏️', parent: 'body' },
+  { id: 'sport', name: '运动', emoji: '🏃', parent: 'body' },
+  { id: 'fun', name: '娱乐', emoji: '🎢', color: COLORS[2] },
+  { id: 'phone', name: '玩手机', emoji: '📱', parent: 'fun' },   // 快捷指令记的都归这里，不能停用
+  { id: 'show', name: '看剧', emoji: '📺', parent: 'fun' },
+  { id: 'life', name: '琐事', emoji: '🧺', color: COLORS[3] },
+];
+const today0 = () => dayStart(new Date());
+const state = {
+  sessions: [], cats: DEFAULT_CATS, page: 'timer', day: today0(), today: today0(), busy: false,
+  period: 'week', at: today0(), focus: null,   // 统计：看哪一段、环形图选中的大类
+  pick: readPref('pick', { cat: 'work', mode: 'up', mins: 25 }),
+};
+const LOST = { id: '', name: '没有类别', emoji: '', color: COLORS[7] };
+const catById = id => state.cats.find(c => c.id === id) || LOST;
+const topOf = c => c.parent ? catById(c.parent) : c;
+const colorOf = c => topOf(c).color || LOST.color;
+const catOf = s => catById(s.cat || 'phone');
+const catName = c => `${c.emoji ? esc(c.emoji) + ' ' : ''}${esc(c.name)}`;
+const kids = (id, all) => state.cats.filter(c => c.parent === id && (all || !c.off));
+const tops = all => state.cats.filter(c => !c.parent && (all || !c.off));
 
-async function reload() { state.sessions = await Store.all('sessions'); }
+const startOf = s => Date.parse(s.start);
+const limitOf = s => s.mode === 'down' && s.target ? startOf(s) + s.target * 60000 : Infinity;
+const endOf = s => s.end ? Date.parse(s.end) : Math.min(Date.now(), limitOf(s));
+const running = () => state.sessions.find(s => !s.end && Date.now() < limitOf(s));
+// a 到 b 之间的计时段；超出去的部分切掉（跨过半夜的会切成两天）
+const parts = (a, b) => state.sessions.filter(s => s.kind !== 'skip')
+  .map(s => ({ s, from: Math.max(a, startOf(s)), to: Math.min(b, endOf(s)) })).filter(p => p.to > p.from);
+const skipsIn = (a, b) => state.sessions.filter(s => s.kind === 'skip' && startOf(s) >= a && startOf(s) < b).length;
+
+// 倒计时到点了但还没写上结束时间的：补上
+async function closeExpired() {
+  for (const s of state.sessions.filter(x => !x.end && Date.now() >= limitOf(x))) {
+    const done = { ...s, end: new Date(limitOf(s)).toISOString(), updatedAt: new Date().toISOString() };
+    await Store.put('sessions', done);
+    Object.assign(s, done);
+  }
+}
+async function reload() {
+  const [sessions, meta] = await Promise.all([Store.all('sessions'), Store.all('meta')]);
+  state.sessions = sessions;
+  const saved = meta.find(m => m.id === 'cats');
+  state.cats = saved ? saved.list : DEFAULT_CATS;
+  await closeExpired().catch(() => {});   // 没补上也不影响显示，下次再补
+}
 // 做一件要写数据库的事：做完重新读一遍，出错就提示。返回有没有成功
 async function act(job) {
   if (state.busy) return false;
@@ -100,65 +140,170 @@ async function act(job) {
 
 /* ---------- 显示 ---------- */
 function render() {
-  const now = dayStart(new Date());
-  if (!sameDay(now, state.today)) { if (sameDay(state.day, state.today)) state.day = now; state.today = now; }   // 过了半夜
-  $('#today').textContent = `${md(now)} 周${WEEK[now.getDay()]}`;
-  renderNow(); renderWeek(); renderDay();
-}
-function renderNow() {
-  const box = $('#now'), run = running();
-  const key = run ? JSON.stringify(run) : 'idle';
-  if (box.dataset.key !== key) {   // 状态没变就不重画，免得打断正在打的字
-    box.dataset.key = key;
-    box.classList.toggle('on', !!run);
-    box.innerHTML = run ? `
-      <p class="soft">${sameDay(new Date(run.start), state.today) ? '' : md(new Date(run.start)) + ' '}${hm(new Date(run.start))} 开始刷手机</p>
-      <p class="clock" id="clock" role="timer"></p>
-      <p class="task">${run.task ? '本来要做：' + esc(run.task) : '本来要做的事，还记得吗？'}</p>
-      <div class="btns"><button type="button" class="btn main" data-do="stop">放下手机，停止计时</button></div>
-      <p class="forgot"><button type="button" class="link" data-edit="${esc(run.id)}">忘了点停止？改时间</button></p>` : `
-      <label for="task">你现在本来要做什么？</label>
-      <input id="task" maxlength="200" autocomplete="off" placeholder="可以不写">
-      <div class="btns"><button type="button" class="btn main" data-do="skip">算了，去做事</button><button type="button" class="btn" data-do="start">还是要刷</button></div>`;
+  const now = today0();
+  if (!sameDay(now, state.today)) {   // 过了半夜
+    if (sameDay(state.day, state.today)) state.day = now;
+    if (sameDay(state.at, state.today)) state.at = now;
+    state.today = now;
   }
-  tick();
+  document.querySelectorAll('[data-page]').forEach(b => b.setAttribute('aria-current', b.dataset.page === state.page));
+  $('#page-timer').hidden = state.page !== 'timer';
+  $('#page-stats').hidden = state.page !== 'stats';
+  if (state.page === 'timer') { renderNow(); renderHeld(); renderDay(); } else renderStats();
 }
-function tick() { const run = running(), c = $('#clock'); if (run && c) c.textContent = clock(Date.now() - Date.parse(run.start)); }
+const seg = (name, list, cur) => `<div class="seg">${list.map(([v, t]) => `<button type="button" data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
+const chip = (c, on) => `<button type="button" class="chip" data-cat="${esc(c.id)}" aria-pressed="${on}" style="--c:${colorOf(c)}">${catName(c)}</button>`;
 
-function renderWeek() {
-  const first = weekStart(state.day), days = [0, 1, 2, 3, 4, 5, 6].map(i => addDays(first, i));
-  const sums = days.map(dayTotal), max = Math.max(...sums), all = sums.reduce((a, b) => a + b, 0);
-  const isNow = sameDay(first, weekStart(state.today));
-  $('#week').innerHTML = `
-    <div class="bar-head"><h2>${isNow ? '这一周' : `${md(first)} – ${md(days[6])}`}</h2>
-      <div class="arrows"><button type="button" data-week="-7" aria-label="上一周">←</button><button type="button" data-week="7" aria-label="下一周" ${isNow ? 'disabled' : ''}>→</button></div></div>
-    <p class="soft">一共刷了 ${span(all)}，忍住 ${days.reduce((n, d) => n + daySkips(d), 0)} 次</p>
-    <div class="cols">${days.map((d, i) => {
-      const held = daySkips(d), on = sameDay(d, state.day), text = `${md(d)}：刷了 ${span(sums[i])}，忍住 ${held} 次`;
-      return `<button type="button" class="col" data-day="${d.getTime()}" aria-pressed="${on}" aria-label="${text}" title="${text}" ${d > state.today ? 'disabled' : ''}>
-        <span class="val">${sums[i] && (on || sums[i] === max) ? span(sums[i], true) : ''}</span>
-        <span class="plot">${sums[i] ? `<i style="height:${Math.max(3, sums[i] / max * 100)}%"></i>` : ''}</span>
-        <span class="name">${WEEK[d.getDay()]}</span><span class="held">${held ? '★' + held : ''}</span></button>`;
-    }).join('')}</div>
-    <p class="soft">柱子是刷手机的时间，★ 是忍住的次数</p>`;
+function renderNow(force) {
+  const box = $('#now'), run = running();
+  const key = run ? JSON.stringify([run, catOf(run)]) : JSON.stringify([state.pick, state.cats]);
+  if (!force && box.dataset.key === key) return tick();   // 没变就不重画，免得打断正在打的字
+  const typed = $('#task') ? $('#task').value : '';
+  box.dataset.key = key;
+  if (run) {
+    const c = catOf(run), from = new Date(run.start);
+    box.innerHTML = `<div class="running" style="--c:${colorOf(c)}">
+      <p class="what">${catName(c)}</p>
+      <p class="clock" id="clock" role="timer"></p>
+      <p class="soft">${sameDay(from, state.today) ? '' : md(from) + ' '}${hm(from)} 开始${run.mode === 'down' ? ` · 倒计时 ${run.target} 分钟` : ''}</p>
+      ${run.task ? `<p class="task">${esc(run.task)}</p>` : ''}
+      <div class="btns"><button type="button" class="btn main" data-do="stop">停止</button><button type="button" class="btn" data-edit="${esc(run.id)}">修改</button></div></div>`;
+    return tick();
+  }
+  const p = state.pick;
+  if (catById(p.cat) === LOST || catById(p.cat).off) p.cat = (tops()[0] || catById('phone')).id;
+  const c = catById(p.cat), top = topOf(c), sub = kids(top.id);
+  box.innerHTML = `
+    <div class="chips">${tops().map(x => chip(x, x === top)).join('')}<button type="button" class="chip plain" data-cats>编辑类别</button></div>
+    ${sub.length ? `<div class="chips sub">${sub.map(x => chip(x, x === c)).join('')}</div>` : ''}
+    <div class="mode">${seg('mode', [['up', '正计时'], ['down', '倒计时']], p.mode)}
+    ${p.mode === 'down' ? `<div class="mins">${[5, 15, 25, 45, 60].map(m => `<button type="button" data-mins="${m}" aria-pressed="${m === p.mins}">${m}</button>`).join('')}<label><input id="mins" type="number" inputmode="numeric" min="1" max="720" value="${p.mins}" aria-label="倒计时分钟数">分钟</label></div>` : ''}</div>
+    <input id="task" maxlength="200" autocomplete="off" aria-label="备注" placeholder="备注" value="${esc(typed)}">
+    <div class="btns"><button type="button" class="btn main" data-do="start">开始</button></div>`;
 }
+const heldToday = () => skipsIn(state.today.getTime(), addDays(state.today, 1).getTime());
+function renderHeld() { if (!$('#held .btn')) $('#held').innerHTML = '<button type="button" class="btn" data-do="skip">住心</button>'; }
+let finishing = false;
+async function tick() {
+  const open = state.sessions.find(s => !s.end), el = $('#clock');
+  if (!open || !el) return;
+  if (Date.now() < limitOf(open)) { el.textContent = clock(open.mode === 'down' ? limitOf(open) - Date.now() + 999 : Date.now() - startOf(open)); return; }
+  if (finishing || state.busy) return;   // 倒计时到点
+  finishing = true;
+  ring(); toast(`${catOf(open).name} ${open.target} 分钟，时间到`);
+  el.textContent = '00:00';
+  await closeExpired().catch(e => toast(errText(e)));
+  finishing = false;
+  render();
+}
+// 到点响三声。浏览器只允许点过页面以后出声，所以点“开始”时先准备好
+let audio;
+function readySound() { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) { /* 没有声音也能用 */ } }
+function ring() {
+  if (!audio) return;
+  [0, .45, .9].forEach(t => {
+    const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime + t;
+    o.frequency.value = 880; o.connect(g); g.connect(audio.destination);
+    g.gain.setValueAtTime(.25, at); g.gain.exponentialRampToValueAtTime(.001, at + .4);
+    o.start(at); o.stop(at + .42);
+  });
+}
+
 function renderDay() {
-  const d = state.day, a = d.getTime(), len = addDays(d, 1) - d, list = dayList(d);
+  const d = state.day, a = d.getTime(), b = addDays(d, 1).getTime(), len = b - a, ps = parts(a, b), isToday = sameDay(d, state.today);
+  const list = state.sessions.filter(s => startOf(s) < b && (startOf(s) >= a || endOf(s) > a)).sort((x, y) => y.start.localeCompare(x.start));
   $('#day').innerHTML = `
-    <div class="bar-head"><h2>${sameDay(d, state.today) ? '今天' : `${md(d)} 周${WEEK[d.getDay()]}`}</h2><button type="button" class="link" data-add>补记一条</button></div>
-    <div class="sums"><p><b>${span(dayTotal(d))}</b><span class="soft">刷手机</span></p><p><b>${daySkips(d)} 次</b><span class="soft">忍住了</span></p></div>
-    <div class="strip" aria-hidden="true">${dayParts(d).map(p => `<i title="${hm(new Date(p.from))}–${hm(new Date(p.to))}" style="left:${(p.from - a) / len * 100}%;width:${(p.to - p.from) / len * 100}%"></i>`).join('')}</div>
-    <div class="hours" aria-hidden="true">${[0, 6, 12, 18, 24].map(h => `<span style="left:${h / 24 * 100}%">${h || '0 点'}</span>`).join('')}</div>
-    ${list.length ? `<ul class="list">${list.map(s => {
-      const from = new Date(s.start), to = s.end && new Date(s.end);
-      return `<li><button type="button" data-edit="${esc(s.id)}"><span class="t">${hm(from)}${s.kind === 'skip' ? '' : '–' + (to ? hm(to) : '现在')}</span>
-        <span class="what">${esc(s.task) || '<span class="soft">没写</span>'}</span>${s.kind === 'skip' ? '<span class="stamp">忍住了</span>' : `<span>${span((to || new Date()) - from)}</span>`}</button></li>`;
-    }).join('')}</ul>` : '<p class="empty">这一天还没有记录。</p>'}`;
+    <div class="bar-head"><h2>${isToday ? '今天' : `${md(d)} 周${WEEK[d.getDay()]}`}</h2>
+      <div class="arrows"><button type="button" data-day="-1" aria-label="前一天">←</button><button type="button" data-day="1" aria-label="后一天" ${isToday ? 'disabled' : ''}>→</button></div></div>
+    <p class="total">${span(ps.reduce((n, p) => n + p.to - p.from, 0))}</p>
+    <div class="strip" aria-hidden="true">${ps.map(p => `<i title="${esc(catOf(p.s).name)} ${hm(new Date(p.from))}–${hm(new Date(p.to))}" style="left:${(p.from - a) / len * 100}%;width:${(p.to - p.from) / len * 100}%;background:${colorOf(catOf(p.s))}"></i>`).join('')}</div>
+    <div class="hours" aria-hidden="true">${[0, 6, 12, 18, 24].map(h => `<span style="left:${h / 24 * 100}%">${h}</span>`).join('')}</div>
+    <ul class="list">${list.map(s => {
+      const from = new Date(s.start), c = catOf(s), skip = s.kind === 'skip';
+      return `<li><button type="button" data-edit="${esc(s.id)}" style="--c:${colorOf(c)}"><span class="t">${hm(from)}${skip ? '' : `<br>${s.end ? hm(new Date(s.end)) : '现在'}`}</span>
+        <span class="what">${catName(c)}${s.task ? `<small>${esc(s.task)}</small>` : ''}</span>${skip ? '<span class="stamp">住心</span>' : `<span class="len">${span(endOf(s) - from)}</span>`}</button></li>`;
+    }).join('')}</ul>
+    <button type="button" class="link" data-add>补记一条</button>`;
 }
 
-/* ---------- 开始 / 停止 / 忍住 ---------- */
-const make = (kind, task, start, end) => { const t = new Date().toISOString(); return { id: uid(), kind, task, start, end, createdAt: t, updatedAt: t }; };
+/* ---------- 统计 ---------- */
+const PERIODS = [['day', '日'], ['week', '周'], ['month', '月'], ['year', '年']];
+function periodOf(kind, d, step = 0) {   // 含有 d 的那一段，step 是往前 / 往后几段
+  const y = d.getFullYear(), m = d.getMonth();
+  if (kind === 'day') { const a = addDays(d, step); return [a, addDays(a, 1)]; }
+  if (kind === 'week') { const a = addDays(weekStart(d), step * 7); return [a, addDays(a, 7)]; }
+  if (kind === 'month') return [new Date(y, m + step, 1), new Date(y, m + step + 1, 1)];
+  return [new Date(y + step, 0, 1), new Date(y + step + 1, 0, 1)];
+}
+// 用来对比的上一段。这一段还没过完时，只比到同样的进度（周五下午就比到上周五下午）
+function beforeOf(kind, [a, b]) {
+  const [pa, pb] = periodOf(kind, a, -1), now = Date.now();
+  return [pa, now < b.getTime() ? new Date(Math.min(pb.getTime(), pa.getTime() + now - a.getTime())) : pb];
+}
+function periodName(kind, [a, b]) {
+  if (kind === 'day') return `${md(a)} 周${WEEK[a.getDay()]}`;
+  if (kind === 'week') return `${md(a)} – ${md(addDays(b, -1))}`;
+  return kind === 'month' ? `${a.getFullYear()}年${a.getMonth() + 1}月` : `${a.getFullYear()}年`;
+}
+function sumCats([a, b]) {   // 每个类别多少毫秒；大类的包括它下面的小类
+  const own = new Map(), top = new Map();
+  let all = 0;
+  for (const p of parts(a.getTime(), b.getTime())) {
+    const c = catOf(p.s), t = topOf(c).id, ms = p.to - p.from;
+    all += ms;
+    own.set(c.id, (own.get(c.id) || 0) + ms);
+    top.set(t, (top.get(t) || 0) + ms);
+  }
+  return { own, top, all };
+}
+const pct = (n, all) => (all ? n / all * 100 : 0).toFixed(1) + '%';
+function change(old, now) {
+  if (!old) return now ? '<span class="up">新</span>' : '';
+  const v = (now - old) / old * 100;
+  if (Math.abs(v) < .05) return '<span class="soft">0.0%</span>';
+  return `<span class="${v < 0 ? 'down' : 'up'}">${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(1)}%</span>`;
+}
+// 圆角的环形图：每一块往里缩一圈，再用同色的圆角描边补回来
+function donut(items, all) {
+  const R = 100, r = 60, gap = 1.6, at = (rad, a) => `${(rad * Math.sin(a)).toFixed(2)} ${(-rad * Math.cos(a)).toFixed(2)}`;
+  let from = 0;
+  return `<svg viewBox="-102 -102 204 204" class="donut" role="img" aria-label="各类别占比">${items.map(({ c, ms }) => {
+    const a = from, size = ms / all * Math.PI * 2, b = from += size;
+    const dim = state.focus !== null && state.focus !== c.id ? ' class="dim"' : '', tag = `data-focus="${esc(c.id)}"${dim}`, tip = `<title>${esc(c.name)} ${span(ms)}，${pct(ms, all)}</title>`;
+    if (items.length === 1) return `<circle r="80" fill="none" stroke="${colorOf(c)}" stroke-width="40" ${tag}>${tip}</circle>`;
+    const round = Math.max(.4, Math.min(8, (size * r - gap) / 2 - .3)), out = R - round, inn = r + round;
+    const po = Math.min((round + gap / 2) / out, size / 2 - .001), pi = Math.min((round + gap / 2) / inn, size / 2 - .001);
+    return `<path d="M${at(out, a + po)}A${out} ${out} 0 ${size - 2 * po > Math.PI ? 1 : 0} 1 ${at(out, b - po)}L${at(inn, b - pi)}A${inn} ${inn} 0 ${size - 2 * pi > Math.PI ? 1 : 0} 0 ${at(inn, a + pi)}Z" fill="${colorOf(c)}" stroke="${colorOf(c)}" stroke-width="${round * 2}" stroke-linejoin="round" ${tag}>${tip}</path>`;
+  }).join('')}</svg>`;
+}
+const pie = (n, all, color) => `<i class="pie" style="--c:${color};--p:${all ? n / all * 100 : 0}%"></i>`;
+function renderStats() {
+  const k = state.period, cur = periodOf(k, state.at), now = sumCats(cur), old = sumCats(beforeOf(k, cur)), held = skipsIn(cur[0].getTime(), cur[1].getTime());
+  const byTime = (m, m2) => (x, y) => (m.get(y.id) || 0) - (m.get(x.id) || 0) || (m2.get(y.id) || 0) - (m2.get(x.id) || 0);
+  const rows = [...tops(true), LOST].filter(c => now.top.get(c.id) || old.top.get(c.id) || (held && c === topOf(catById('phone')))).sort(byTime(now.top, old.top));
+  const items = rows.filter(c => now.top.get(c.id)).map(c => ({ c, ms: now.top.get(c.id) }));
+  if (!items.some(x => x.c.id === state.focus)) state.focus = null;
+  const f = items.find(x => x.c.id === state.focus);
+  const from = (a, b) => `<span class="soft">${span(a)} → ${span(b)}</span>${change(a, b)}`;
+  $('#page-stats').innerHTML = `
+    ${seg('period', PERIODS, k)}
+    <div class="bar-head"><h2>${periodName(k, cur)}</h2>
+      <div class="arrows"><button type="button" data-step="-1" aria-label="往前">←</button><button type="button" data-step="1" aria-label="往后" ${cur[1] > new Date() ? 'disabled' : ''}>→</button></div></div>
+    <div class="ring">${items.length ? donut(items, now.all) : '<svg viewBox="-102 -102 204 204" class="donut" aria-hidden="true"><circle r="80" fill="none" stroke="var(--track)" stroke-width="40"/></svg>'}
+      <p>${f ? `<small>${catName(f.c)}</small>` : ''}${span(f ? f.ms : now.all)}</p></div>
+    <div class="rows">${rows.map(c => {
+      const n = now.top.get(c.id) || 0, color = colorOf(c), sub = c.id ? kids(c.id, true).filter(x => now.own.get(x.id) || old.own.get(x.id) || (held && x.id === 'phone')).sort(byTime(now.own, old.own)) : [];
+      return `<section class="row"><button type="button" class="big" data-focus="${esc(c.id)}"><span>${catName(c)}</span><span class="soft">${pct(n, now.all)}</span></button>
+        <p class="cmp">${from(old.top.get(c.id) || 0, n)}</p>
+        <div class="track"><i style="width:${now.all ? n / now.all * 100 : 0}%;background:${color}"></i></div>
+        ${sub.map(x => { const m = now.own.get(x.id) || 0; return `<div class="small"><p>${catName(x)} ${pie(m, n, color)}<span class="soft">${pct(m, n)}</span>${x.id === 'phone' && held ? `<span class="stamp">住心 ${held} 次</span>` : ''}</p><p class="cmp">${from(old.own.get(x.id) || 0, m)}</p></div>`; }).join('')}</section>`;
+    }).join('')}</div>`;
+}
+
+/* ---------- 开始 / 停止 / 住心 ---------- */
+const make = (cat, task, start, end) => { const t = new Date().toISOString(); return { id: uid(), kind: cat === 'phone' ? 'scroll' : 'timer', cat, task, start, end, createdAt: t, updatedAt: t }; };
 async function doTimer(what) {
+  if (what === 'start') readySound();
   const t = new Date().toISOString();
   if (what === 'stop') {
     let done;
@@ -167,28 +312,42 @@ async function doTimer(what) {
       const run = running();
       if (run) { done = { ...run, end: t, updatedAt: t }; await Store.put('sessions', done); }
     });
-    if (ok && done) toast('刷了 ' + span(Date.parse(done.end) - Date.parse(done.start)) + (done.task ? '。去做：' + done.task : ''));
+    if (ok && done) toast(`${catOf(done).name} ${span(endOf(done) - startOf(done))}`);
     return;
   }
-  const task = $('#task').value.trim();
-  const ok = await act(async () => {
-    try { await Store.put('sessions', make(what === 'start' ? 'scroll' : 'skip', task, t, what === 'start' ? null : t)); }
+  if (what === 'skip') {
+    const s = { ...make('phone', '', t, t), kind: 'skip' };
+    if (await act(() => Store.put('sessions', s))) toast(`住心 +1，今天第 ${heldToday()} 次`);
+    return;
+  }
+  const p = state.pick, task = $('#task').value.trim();
+  if (p.mode === 'down' && !(p.mins >= 1 && p.mins <= 720)) return toast('倒计时请填 1 到 720 分钟');
+  const s = make(p.cat, task, t, null);
+  s.mode = p.mode;
+  if (p.mode === 'down') s.target = p.mins;
+  await act(async () => {
+    await closeExpired();
+    try { await Store.put('sessions', s); }
     catch (e) { if (e.code !== '23505') throw e; }   // 别的设备刚点了开始：直接显示那一个
   });
-  if (ok && what === 'skip') { $('#task').value = ''; toast('忍住了一次！' + (task ? '去做：' + task : '')); }
 }
 
 /* ---------- 修改 / 补记 / 删除 ---------- */
+function catOptions(cur) {
+  const opt = (c, pre) => c.off && c.id !== cur ? '' : `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${pre}${catName(c)}</option>`;
+  return (catById(cur) === LOST ? '<option value="">没有类别</option>' : '') + tops(true).map(t => opt(t, '') + kids(t.id, true).map(c => opt(c, '\u3000')).join('')).join('');
+}
 function openEdit(id) {
   const old = state.sessions.find(s => s.id === id), live = !!old && !old.end;
   if (id && !old) return;
-  const from = old ? new Date(old.start) : new Date(state.day.getTime() + (Date.now() - state.today.getTime()) - 1800000);
+  const from = old ? new Date(old.start) : new Date(state.day.getTime() + (Date.now() - state.today.getTime()) - 1800000), cat = old ? catOf(old).id : state.pick.cat;
   const to = old ? (old.end ? new Date(old.end) : null) : new Date(from.getTime() + 1800000);
   const skip = !!old && old.kind === 'skip', box = $('#edit');
-  box.innerHTML = `<h2>${old ? '修改这条记录' : '补记一次刷手机'}</h2><form class="form" novalidate>
-    <label>本来要做什么<input name="task" maxlength="200" autocomplete="off" value="${esc(old ? old.task : '')}"></label>
+  box.innerHTML = `<h2>${skip ? '住心' : old ? '修改' : '补记'}</h2><form class="form" novalidate>
+    ${skip ? '' : `<label>类别<select name="cat">${catOptions(cat)}</select></label>`}
+    <label>备注<input name="task" maxlength="200" autocomplete="off" value="${esc(old ? old.task : '')}"></label>
     <label>${skip ? '时间' : '开始'}<input name="from" type="datetime-local" value="${localInput(from)}"></label>
-    ${skip ? '' : `<label>结束${live ? '（还在刷就空着）' : ''}<input name="to" type="datetime-local" value="${to ? localInput(to) : ''}"></label>`}
+    ${skip ? '' : `<label>结束${live ? '（空着就是还在计时）' : ''}<input name="to" type="datetime-local" value="${to ? localInput(to) : ''}"></label>`}
     <p class="err" role="alert"></p>
     <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-close>不改了</button></div>
     ${old ? '<button type="button" class="btn danger" data-del>删除这条</button>' : ''}</form>`;
@@ -202,15 +361,55 @@ function openEdit(id) {
     if (!b && !live) return err('请填结束时间。');
     if (a > new Date() || (b && b > new Date())) return err('时间不能在以后。');
     if (b && !skip && b <= a) return err('结束要比开始晚。');
-    const obj = { ...(old || make('scroll')), task: f.elements.task.value.trim(), start: a.toISOString(), end: b ? b.toISOString() : null, updatedAt: new Date().toISOString() };
+    const id2 = skip ? cat : f.elements.cat.value;
+    const obj = { ...(old || make(id2)), kind: skip ? 'skip' : id2 === 'phone' ? 'scroll' : 'timer', cat: id2, task: f.elements.task.value.trim(), start: a.toISOString(), end: b ? b.toISOString() : null, updatedAt: new Date().toISOString() };
     if (await act(() => Store.put('sessions', obj))) box.close(); else err('没有存上，内容还在，可以再点一次保存。');
   };
   const del = f.querySelector('[data-del]');
   if (del) del.onclick = async () => {
-    if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = '真的删除？删了找不回来，再点一次确认'; return; }
+    if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = '再点一次就删除，找不回来'; return; }
     if (await act(() => Store.del('sessions', id))) { box.close(); toast('删掉了'); }
   };
   box.showModal();
+}
+
+/* ---------- 编辑类别 ---------- */
+const saveCats = list => act(() => Store.put('meta', { id: 'cats', list, updatedAt: new Date().toISOString() }));
+function openCats() {
+  const box = $('#cats'), row = c => `<button type="button" class="cat-row${c.parent ? ' kid' : ''}${c.off ? ' off' : ''}" data-editcat="${esc(c.id)}">${c.parent ? '' : `<i class="dot" style="background:${colorOf(c)}"></i>`}<span>${catName(c)}</span>${c.off ? '<span class="soft">已停用</span>' : ''}</button>`;
+  box.innerHTML = `<h2>类别</h2><div>${tops(true).map(t => row(t) + kids(t.id, true).map(row).join('')).join('')}</div>
+    <div class="btns gap"><button type="button" class="btn main" data-editcat="">新类别</button><button type="button" class="btn" data-close>关闭</button></div>`;
+  if (!box.open) box.showModal();
+}
+function openCat(id) {
+  const old = id ? catById(id) : null, box = $('#cats'), c = old || { name: '', emoji: '', color: COLORS[tops(true).length % COLORS.length] };
+  const hasKids = !!old && kids(id, true).length > 0, sibs = old ? (old.parent ? kids(old.parent, true) : tops(true)) : [], pos = sibs.indexOf(old);
+  let color = c.color || colorOf(c);
+  box.innerHTML = `<h2>${old ? '修改类别' : '新类别'}</h2><form class="form" novalidate>
+    <div class="pair"><label>图标<input name="emoji" maxlength="8" autocomplete="off" value="${esc(c.emoji)}"></label><label>名字<input name="name" maxlength="20" autocomplete="off" value="${esc(c.name)}"></label></div>
+    ${hasKids ? '' : `<label>放在<select name="parent"><option value="">单独一个大类</option>${tops().filter(t => t !== old).map(t => `<option value="${esc(t.id)}" ${c.parent === t.id ? 'selected' : ''}>${catName(t)} 下面</option>`).join('')}</select></label>`}
+    <div class="swatches" role="group" aria-label="颜色">${COLORS.map((x, i) => `<button type="button" data-color="${x}" aria-label="颜色 ${i + 1}" aria-pressed="${x === color}" style="background:${x}"></button>`).join('')}</div>
+    <p class="err" role="alert"></p>
+    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-cats>返回</button></div>
+    ${old ? `<div class="btns"><button type="button" class="btn" data-move="-1" ${pos < 1 ? 'hidden' : ''}>往前移</button><button type="button" class="btn" data-move="1" ${pos === sibs.length - 1 ? 'hidden' : ''}>往后移</button>${id === 'phone' || kids(id).some(x => x.id === 'phone') ? '' : `<button type="button" class="btn" data-off>${old.off ? '重新启用' : '停用'}</button>`}</div>` : ''}</form>`;
+  const f = box.querySelector('form'), sw = f.querySelector('.swatches'), sync = () => { sw.hidden = !!(f.elements.parent && f.elements.parent.value); };
+  sync();
+  f.onchange = sync;
+  sw.onclick = ev => { const b = ev.target.closest('button'); if (!b) return; color = b.dataset.color; sw.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); };
+  const save = async list => { if (await saveCats(list)) openCats(); };
+  f.onsubmit = ev => {
+    ev.preventDefault();
+    const name = f.elements.name.value.trim(), parent = f.elements.parent ? f.elements.parent.value : '';
+    if (!name) { f.querySelector('.err').textContent = '请填名字。'; return; }
+    const obj = { ...(old || { id: uid() }), name, emoji: f.elements.emoji.value.trim(), color, parent: parent || undefined };
+    save(old ? state.cats.map(x => x === old ? obj : x) : [...state.cats, obj]);
+  };
+  f.querySelectorAll('[data-move]').forEach(b => { b.onclick = () => {
+    const other = sibs[pos + +b.dataset.move];
+    save(state.cats.map(x => x === old ? other : x === other ? old : x));
+  }; });
+  const off = f.querySelector('[data-off]');
+  if (off) off.onclick = () => save(state.cats.map(x => x === old ? { ...x, off: !old.off } : x));
 }
 
 /* ---------- 快捷指令的设置说明 ---------- */
@@ -223,16 +422,16 @@ function openSetup(token) {
     ${copy('头部 apikey 的值', cfg.supabaseKey)}
     ${token ? copy('口令 p_token 的值（只显示这一次）', token) : '<div class="copy"><div><small>口令 p_token 的值</small>还没有，或者忘了，就生成一个。以前的口令会失效。</div><button type="button" class="btn" data-token>生成口令</button></div>'}
     <ol class="steps">
-      <li>新建快捷指令，名字叫“刷手机”。加操作<b>获取 URL 内容</b>，填上面的网址，展开后：
+      <li>新建快捷指令，名字叫“玩手机”。加操作<b>获取 URL 内容</b>，填上面的网址，展开后：
         <ul><li>方法选 <b>POST</b></li><li>头部加一行：<code>apikey</code>，值是上面那串</li><li>请求体选 <b>JSON</b>，加两个“文本”：<code>p_token</code> = 口令，<code>p_action</code> = <code>status</code></li></ul></li>
       <li>加<b>获取词典值</b>：键填 <code>state</code>。</li>
       <li>加<b>如果</b>：条件是“词典值”<b>是</b> <code>running</code>。</li>
       <li>在“如果”里面：把第 1 步的操作复制一份拖进来，<code>p_action</code> 改成 <code>stop</code>。</li>
       <li>在“否则”里面：
-        <ul><li>加<b>要求输入</b>，文字：你现在本来要做什么？</li><li>加<b>从菜单中选取</b>，两项：算了，去做事 / 还是要刷</li>
+        <ul><li>加<b>要求输入</b>，文字：你现在本来要做什么？</li><li>加<b>从菜单中选取</b>，两项：住心 / 开始</li>
         <li>两项下面各放一份第 1 步的操作，再多加一个“文本” <code>p_task</code> = “要求输入”的结果。<code>p_action</code> 分别是 <code>skip</code> 和 <code>start</code></li></ul></li>
       <li>在“结束如果”后面：加<b>获取词典值</b>，从“如果结果”里取 <code>message</code>；再加<b>显示通知</b>，内容是这个词典值。</li>
-      <li>回到桌面，长按空白处，添加“快捷指令”小组件，选“刷手机”。</li>
+      <li>回到桌面，长按空白处，添加“快捷指令”小组件，选“玩手机”。</li>
     </ol>
     <p class="soft">口令只能用来开始、停止计时，读不到日记。手机丢了，就在这里重新生成一个，旧的马上失效。</p>
     <div class="btns" style="margin-top:16px"><button type="button" class="btn" data-close>关闭</button></div>`;
@@ -241,20 +440,30 @@ function openSetup(token) {
 
 /* ---------- 点击 ---------- */
 document.addEventListener('click', async ev => {
-  const b = ev.target.closest('button');
+  const b = ev.target.closest('button, [data-focus]');
   if (!b) return;
   const d = b.dataset;
   if (d.do) doTimer(d.do);
   else if (d.edit) openEdit(d.edit);
   else if ('add' in d) openEdit(null);
-  else if (d.day) { state.day = new Date(+d.day); renderWeek(); renderDay(); }
-  else if (d.week) { const to = addDays(state.day, +d.week); state.day = to > state.today ? state.today : to; renderWeek(); renderDay(); }
+  else if (d.page) { state.page = d.page; render(); scrollTo(0, 0); }
+  else if (d.cat) { const p = state.pick, c = catById(d.cat); p.cat = c.id; savePick(); }
+  else if (d.mode) { state.pick.mode = d.mode; savePick(); }
+  else if (d.mins) { state.pick.mins = +d.mins; savePick(); }
+  else if (d.day) { state.day = addDays(state.day, +d.day); renderDay(); }
+  else if (d.period) { state.period = d.period; state.focus = null; renderStats(); }
+  else if (d.step) { const a = periodOf(state.period, state.at, +d.step)[0]; state.at = a > state.today ? state.today : a; state.focus = null; renderStats(); }
+  else if ('focus' in d) { state.focus = state.focus === d.focus ? null : d.focus; renderStats(); }
+  else if ('cats' in d) openCats();
+  else if ('editcat' in d) openCat(d.editcat);
   else if (b.id === 'open-setup') openSetup();
   else if ('close' in d) b.closest('dialog').close();
   else if ('token' in d) { b.disabled = true; try { openSetup(await Store.newToken()); } catch (e) { b.disabled = false; toast(errText(e)); } }
   else if (d.copy) { try { await navigator.clipboard.writeText(d.copy); toast('复制好了'); } catch (e) { toast('没能复制，请长按文字手动复制'); } }
 });
-document.addEventListener('keydown', ev => { if (ev.target.id === 'task' && ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); ev.target.blur(); } });   // 回车只收起键盘，要刷还是不刷必须自己选
+const savePick = () => { writePref('pick', state.pick); renderNow(); };
+document.addEventListener('input', ev => { if (ev.target.id === 'mins') { state.pick.mins = Math.round(+ev.target.value); writePref('pick', state.pick); $('#now').dataset.key = JSON.stringify([state.pick, state.cats]); document.querySelectorAll('[data-mins]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.mins === state.pick.mins)); } });
+document.addEventListener('keydown', ev => { if ((ev.target.id === 'task' || ev.target.id === 'mins') && ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); ev.target.blur(); } });   // 回车只收起键盘
 
 /* ---------- 启动 ---------- */
 function notice(text) { $('#notice').hidden = !text; $('#notice').firstElementChild.textContent = text || ''; }
