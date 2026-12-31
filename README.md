@@ -23,6 +23,7 @@
 | 文件 | 作用 |
 |---|---|
 | `index.html` / `style.css` / `app.js` | 页面、视觉、功能 |
+| `favicon-32.png` / `icon-180.png` | 图标：浏览器标签页 / iPhone 主屏幕。换图后把 `index.html` 里图标的 `?v=` 加 1 |
 | `config.js` | Supabase 网址和 Publishable key（可以公开） |
 | `supabase/schema.sql` | 建表和权限，可以重复运行 |
 | `mock.js` | 预览用的假数据：网址后面加 `?mock`，再加 `&running` 是正在计时的样子 |
