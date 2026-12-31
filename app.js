@@ -1,5 +1,5 @@
 /* ============================================================
-   一本手账 · 程序逻辑：计时 + 统计
+   一本手账 · 程序逻辑：计时 + 目标 + 统计
    ------------------------------------------------------------
    Store：唯一和 Supabase 打交道的地方（plan_records 表，见 supabase/schema.sql）。
    sessions 一条计时：{ id, kind: 'timer' 普通 | 'scroll' 玩手机 | 'skip' 住心（想玩手机但没玩；归在玩手机下面，只算次数）,
@@ -8,11 +8,16 @@
               start, end（null = 正在计时；skip 的 start 和 end 一样）, createdAt, updatedAt }
    meta 里 id 是 'cats' 的一条放全部类别：{ id: 'cats', list: [{ id, name, emoji, color, parent, off }] }
               parent 是大类的 id（大类没有）；小类跟大类的颜色；off = 停用（以前的记录还在）
+   goals 一条目标：{ id, title, level: 'year' | 'month' | 'week' | 'day', at 那一段的第一天 'YYYY-MM-DD',
+              type: 'check' 打勾 | 'count' 数量 | 'time' 计时时长 | 'sub' 小目标完成几个 | 'held' 住心次数,
+              target, unit, value（手动记的数量，不含小目标加上来的）, max: true = 时长不超过, cat 类别 id,
+              parent 大目标 id, add 完成后给大目标加几, done 手动打勾的时间 | null, createdAt, updatedAt }
+              进度都是现算的（progress()），不存
    倒计时到点就算结束（end = start + target），网页当时没开着，下次打开时补上。
    时间存 UTC，显示时换成这台设备的当地时间。计时只看开始和结束的时间点，网页关掉也不影响。
    和一卷磁带在同一个域名下：localStorage 如果要用，名字一律以 techo: 开头，免得撞名。
    ============================================================ */
-const APP_VERSION = '0.2.0';   // 和 index.html 里的 ?v= 保持一致
+const APP_VERSION = '0.3.0';   // 和 index.html 里的 ?v= 保持一致
 
 const Store = window.__PLAN_TEST_STORE__ || (() => {
   const cfg = window.JOURNAL_CONFIG || {};
@@ -87,8 +92,9 @@ const DEFAULT_CATS = [
 ];
 const today0 = () => dayStart(new Date());
 const state = {
-  sessions: [], cats: DEFAULT_CATS, page: 'timer', day: today0(), today: today0(), busy: false,
+  sessions: [], goals: [], cats: DEFAULT_CATS, page: 'timer', day: today0(), today: today0(), busy: false,
   period: 'week', at: today0(), focus: null,   // 统计：看哪一段、环形图选中的大类
+  level: 'week', gat: today0(), open: new Set(),   // 目标：看哪一级、哪一段、展开了哪些
   pick: readPref('pick', { cat: 'work', mode: 'up', mins: 25 }),
 };
 const LOST = { id: '', name: '没有类别', emoji: '', color: COLORS[7] };
@@ -118,7 +124,8 @@ async function closeExpired() {
   }
 }
 async function reload() {
-  const [sessions, meta] = await Promise.all([Store.all('sessions'), Store.all('meta')]);
+  const [sessions, meta, goals] = await Promise.all([Store.all('sessions'), Store.all('meta'), Store.all('goals')]);
+  state.goals = goals;
   state.sessions = sessions;
   const saved = meta.find(m => m.id === 'cats');
   state.cats = saved ? saved.list : DEFAULT_CATS;
@@ -144,12 +151,14 @@ function render() {
   if (!sameDay(now, state.today)) {   // 过了半夜
     if (sameDay(state.day, state.today)) state.day = now;
     if (sameDay(state.at, state.today)) state.at = now;
+    if (sameDay(state.gat, state.today)) state.gat = now;
     state.today = now;
   }
   document.querySelectorAll('[data-page]').forEach(b => b.setAttribute('aria-current', b.dataset.page === state.page));
   $('#page-timer').hidden = state.page !== 'timer';
   $('#page-stats').hidden = state.page !== 'stats';
-  if (state.page === 'timer') { renderNow(); renderHeld(); renderDay(); } else renderStats();
+  $('#page-goals').hidden = state.page !== 'goals';
+  if (state.page === 'timer') { renderNow(); renderHeld(); renderDay(); } else if (state.page === 'goals') renderGoals(); else renderStats();
 }
 const seg = (name, list, cur) => `<div class="seg">${list.map(([v, t]) => `<button type="button" data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
 const chip = (c, on) => `<button type="button" class="chip" data-cat="${esc(c.id)}" aria-pressed="${on}" style="--c:${colorOf(c)}">${catName(c)}</button>`;
@@ -298,6 +307,172 @@ function renderStats() {
         <div class="track"><i style="width:${now.all ? n / now.all * 100 : 0}%;background:${color}"></i></div>
         ${sub.map(x => { const m = now.own.get(x.id) || 0; return `<div class="small"><p>${catName(x)} ${pie(m, n, color)}<span class="soft">${pct(m, n)}</span>${x.id === 'phone' && held ? `<span class="stamp">住心 ${held} 次</span>` : ''}</p><p class="cmp">${from(old.own.get(x.id) || 0, m)}</p></div>`; }).join('')}</section>`;
     }).join('')}</div>`;
+}
+
+/* ---------- 目标 ---------- */
+const LOWER = { year: 'month', month: 'week', week: 'day' };
+const RANK = { year: 3, month: 2, week: 1, day: 0 };
+const TYPES = [['check', '完成就好'], ['count', '数量'], ['time', '时长（从计时里算）'], ['sub', '小目标完成几个'], ['held', '住心次数']];
+const dateKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const keyDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+const goalById = id => state.goals.find(g => g.id === id);
+const goalSpan = g => periodOf(g.level, keyDate(g.at));
+const subGoals = g => state.goals.filter(x => x.parent === g.id).sort((a, b) => RANK[b.level] - RANK[a.level] || a.at.localeCompare(b.at) || a.createdAt.localeCompare(b.createdAt));
+const goalColor = g => g.cat ? colorOf(catById(g.cat)) : LOST.color;
+const num = n => String(Math.round(n * 10) / 10);
+const sameUnit = (g, up) => g.type === 'count' && (g.unit || '') === (up.unit || '');
+// 小目标给上级（数量）加多少：单位一样就把数量直接加上去，不一样就等它完成时加 add（默认 1）
+const giveUp = (g, up) => sameUnit(g, up) ? progress(g).now : isDone(g) ? (g.add ?? 1) : 0;
+function progress(g) {
+  const [a, b] = goalSpan(g), sub = subGoals(g);
+  if (g.type === 'count') return { now: (g.value || 0) + sub.reduce((n, x) => n + giveUp(x, g), 0), all: g.target, unit: g.unit || '' };
+  if (g.type === 'time') {   // 选大类时，它下面的小类也算
+    const ms = parts(a.getTime(), b.getTime()).filter(p => { const c = catOf(p.s); return c.id === g.cat || c.parent === g.cat; }).reduce((n, p) => n + p.to - p.from, 0);
+    return { now: ms / 3600000, all: g.target, unit: '小时' };
+  }
+  if (g.type === 'held') return { now: skipsIn(a.getTime(), b.getTime()), all: g.target, unit: '次' };
+  if (g.type === 'sub') return { now: sub.filter(isDone).length, all: sub.length, unit: '个' };
+  return { now: g.done ? 1 : 0, all: 1, unit: '' };
+}
+function reached(g) {   // 不看手动打勾，进度自己到了没有
+  if (g.type === 'check') return false;
+  const p = progress(g);
+  if (g.max) return goalSpan(g)[1] <= new Date() && p.now <= p.all;   // “不超过”要等这一段过完才算数
+  return p.all > 0 && p.now >= p.all - 1e-9;
+}
+const isDone = g => !!g.done || reached(g);
+const NOW_NAME = { year: '今年', month: '本月', week: '本周', day: '今天' };
+function shortSpan(g) {
+  const [a, b] = goalSpan(g), f = d => `${d.getMonth() + 1}/${d.getDate()}`;
+  return g.level === 'year' ? `${a.getFullYear()}年` : g.level === 'month' ? `${a.getMonth() + 1}月` : g.level === 'week' ? `${f(a)}–${f(addDays(b, -1))}` : f(a);
+}
+function goalHTML(g, nested) {
+  const p = progress(g), done = isDone(g), sub = subGoals(g), up = goalById(g.parent), open = state.open.has(g.id), over = g.max && p.now > p.all;
+  const rate = p.all ? p.now / p.all * 100 : 0, late = goalSpan(g)[1] <= new Date() && !done && !g.max;
+  const upP = up && progress(up);
+  const facts = g.type === 'check' ? '' : `<span class="nums">${rate.toFixed(1)}%<b>${num(p.now)} / ${num(p.all)} ${esc(p.unit)}</b></span>`;
+  return `<li class="goal${done ? ' done' : ''}" style="--c:${over ? 'var(--danger)' : goalColor(g)}">
+    <div class="g-row"><button type="button" class="tick" data-check="${esc(g.id)}" aria-pressed="${done}" aria-label="${done ? '已完成' : '完成'}：${esc(g.title)}" ${!g.done && reached(g) ? 'disabled' : ''}></button>
+      <button type="button" class="g-bar${g.type === 'check' ? ' flat' : ''}" data-goal="${esc(g.id)}">${g.type === 'check' ? '' : `<i style="width:${Math.min(100, rate)}%"></i>`}<span>${g.max ? '≤ ' : ''}${esc(g.title)}</span></button>
+      ${g.type === 'count' && !done ? `<button type="button" class="g-plus" data-plus="${esc(g.id)}" aria-label="加数量：${esc(g.title)}">+</button>` : ''}</div>
+    <div class="g-meta">${facts}${nested ? `<span>${shortSpan(g)}</span>` : ''}
+      ${up && up.type === 'count' && !sameUnit(g, up) ? `<span>完成 +${num(g.add ?? 1)} ${esc(up.unit)}</span>` : ''}
+      ${up && !nested ? `<button type="button" data-goup="${esc(up.id)}">↑ ${esc(up.title)}${up.type === 'check' ? '' : `（${num(upP.now)}/${num(upP.all)}）`}</button>` : ''}
+      ${LOWER[g.level] ? sub.length ? `<button type="button" data-fold="${esc(g.id)}" aria-expanded="${open}">小目标 ${sub.filter(isDone).length}/${sub.length} ${open ? '▴' : '▾'}</button>` : '' : ''}
+      ${LOWER[g.level] && !done ? `<button type="button" data-split="${esc(g.id)}">拆分</button>` : ''}
+      ${g.type === 'time' && !g.max && !done ? `<button type="button" data-gotime="${esc(g.id)}">去计时</button>` : ''}
+      ${late ? `<button type="button" data-tonow="${esc(g.id)}">移到${NOW_NAME[g.level]}</button>` : ''}</div>
+    ${open && sub.length ? `<ul class="goals kids">${sub.map(x => goalHTML(x, true)).join('')}</ul>` : ''}</li>`;
+}
+function renderGoals() {
+  const k = state.level, cur = periodOf(k, state.gat), key = dateKey(cur[0]);
+  const list = state.goals.filter(g => g.level === k && g.at === key).sort((a, b) => isDone(a) - isDone(b) || a.createdAt.localeCompare(b.createdAt));
+  const back = cur[0] <= state.today && state.today < cur[1] ? '' : `<button type="button" class="link" data-gnow>回到${NOW_NAME[k]}</button>`;
+  $('#page-goals').innerHTML = `
+    ${seg('level', PERIODS, k)}
+    <div class="bar-head"><h2>${periodName(k, cur)}</h2>${back}
+      <div class="arrows"><button type="button" data-gstep="-1" aria-label="往前">←</button><button type="button" data-gstep="1" aria-label="往后">→</button></div></div>
+    ${list.length ? `<ul class="goals">${list.map(g => goalHTML(g)).join('')}</ul>` : ''}
+    <div class="btns"><button type="button" class="btn${list.length ? '' : ' main'}" data-newgoal aria-label="新目标">+</button></div>`;
+}
+const putGoal = g => Store.put('goals', { ...g, updatedAt: new Date().toISOString() });
+const newGoal = o => ({ id: uid(), title: '', type: 'check', level: state.level, at: dateKey(periodOf(state.level, state.gat)[0]), done: null, createdAt: new Date().toISOString(), ...o });
+function splitGoal(id) {   // 拆小：往下一级，时间放在现在；现在不在大目标那一段里，就放在它的第一天
+  const up = goalById(id), level = LOWER[up.level], [a, b] = goalSpan(up), day = state.today >= a && state.today < b ? state.today : a;
+  openGoal(newGoal({ level, at: dateKey(periodOf(level, day)[0]), parent: up.id, cat: up.cat }), true);
+}
+function openGoal(g, isNew) {
+  const box = $('#goal'), hasSub = subGoals(g).length > 0;
+  box.innerHTML = `<h2>${isNew ? '新目标' : '修改目标'}</h2><form class="form" novalidate>
+    <label>名字<input name="title" maxlength="80" autocomplete="off" value="${esc(g.title)}"></label>
+    <div class="pair even"><label>级别<select name="level">${[['year', '年目标'], ['month', '月目标'], ['week', '周目标'], ['day', '日目标']].map(([v, t]) => `<option value="${v}" ${v === g.level ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label><span class="when"></span><input name="at" type="date" value="${g.at}"></label></div>
+    <label>怎么算进度<select name="type">${TYPES.map(([v, t]) => `<option value="${v}" ${v === g.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <div class="pair even" data-for="count time held"><label><span class="goal-n"></span><input name="target" type="number" inputmode="decimal" min="0" step="any" value="${g.target ?? ''}"></label>
+      <label data-for="count">单位<input name="unit" maxlength="8" autocomplete="off" value="${esc(g.unit)}"></label></div>
+    <label data-for="count">${hasSub ? '已完成（不算小目标的）' : '已完成'}<input name="value" type="number" inputmode="decimal" min="0" step="any" value="${g.value || 0}"></label>
+    <label class="tickbox" data-for="time"><input name="max" type="checkbox" ${g.max ? 'checked' : ''}>不超过这个时间</label>
+    <label>类别<select name="cat"><option value="">无</option>${catOptions(g.cat || 'none').replace('<option value="">没有类别</option>', '')}</select></label>
+    <label>属于哪个大目标<select name="parent"></select></label>
+    <label data-for="add"><span class="add-n"></span><input name="add" type="number" inputmode="decimal" min="0" step="any" value="${g.add ?? 1}"></label>
+    <p class="err" role="alert"></p>
+    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-close>不改了</button></div>
+    ${isNew ? '' : '<button type="button" class="btn danger" data-del>删除</button>'}</form>`;
+  const f = box.querySelector('form'), el = f.elements, err = t => { f.querySelector('.err').textContent = t; };
+  let parent = g.parent || '';
+  const sync = () => {
+    const level = el.level.value, type = el.type.value, day = el.at.value ? keyDate(el.at.value) : state.today, [a, b] = periodOf(level, day);
+    f.querySelector('.when').textContent = periodName(level, [a, b]);
+    f.querySelector('.goal-n').textContent = type === 'time' ? '目标（小时）' : type === 'held' ? '目标（次）' : '目标';
+    // 大目标只能选更高一级、时间有重合的，所以不会绕成一圈
+    const ups = state.goals.filter(x => x.id !== g.id && RANK[x.level] > RANK[level] && (x.id === parent || (goalSpan(x)[0] < b && goalSpan(x)[1] > a)));
+    el.parent.innerHTML = '<option value="">无</option>' + ups.map(x => `<option value="${esc(x.id)}" ${x.id === parent ? 'selected' : ''}>${shortSpan(x)} ${esc(x.title)}</option>`).join('');
+    const up = goalById(el.parent.value), add = up && up.type === 'count' && !sameUnit({ type, unit: el.unit.value.trim() }, up);
+    if (add) f.querySelector('.add-n').textContent = `完成后，“${up.title}”加几${up.unit ? `（${up.unit}）` : ''}`;
+    f.querySelectorAll('[data-for]').forEach(x => { const w = x.dataset.for.split(' '); x.hidden = !(w.includes(type) || (add && w.includes('add'))); });
+  };
+  f.onchange = ev => { if (ev.target === el.parent) parent = el.parent.value; sync(); };
+  f.oninput = ev => { if (ev.target === el.unit) sync(); };
+  sync();
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    const type = el.type.value, level = el.level.value, target = +el.target.value, title = el.title.value.trim();
+    if (!title) return err('请填名字。');
+    if (!el.at.value) return err('请选日期。');
+    if (['count', 'time', 'held'].includes(type) && !(target > 0)) return err('目标要填一个大于 0 的数。');
+    if (type === 'time' && !el.cat.value) return err('时长要从计时里算，请选一个类别。');
+    if (hasSub && subGoals(g).some(x => RANK[x.level] >= RANK[level])) return err('它下面还有同级或更大的小目标，不能改成这一级。');
+    const obj = { ...g, title, type, level, at: dateKey(periodOf(level, keyDate(el.at.value))[0]), cat: el.cat.value || null, parent: el.parent.value || null,
+      target: type === 'check' || type === 'sub' ? null : target, unit: type === 'count' ? el.unit.value.trim() : '', value: type === 'count' ? Math.max(0, +el.value.value || 0) : 0,
+      max: type === 'time' && el.max.checked, add: Math.max(0, el.add.value === '' ? 1 : +el.add.value) };
+    if (await act(() => putGoal(obj))) { if (obj.parent) state.open.add(obj.parent); box.close(); render(); } else err('没有存上，内容还在，可以再点一次保存。');
+  };
+  const del = f.querySelector('[data-del]');
+  if (del) del.onclick = async () => {
+    if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = hasSub ? '再点一次就删除（小目标会留下）' : '再点一次就删除，找不回来'; return; }
+    if (await act(() => Store.del('goals', g.id))) { box.close(); toast('删掉了'); }
+  };
+  box.showModal();
+}
+// 改完进度后，把上级跟着涨了多少说出来
+async function goalAct(g, next) {
+  const ups = [], before = {};
+  for (let u = goalById(g.parent); u; u = goalById(u.parent)) if (u.type === 'count' || u.type === 'sub') { ups.push(u.id); before[u.id] = progress(u).now; }
+  if (!await act(() => putGoal(next))) return false;
+  const said = ups.map(goalById).filter(u => u && progress(u).now > before[u.id]).map(u => `${u.title} +${num(progress(u).now - before[u.id])} ${progress(u).unit}`);
+  if (said.length) toast(said.join('，'));
+  return true;
+}
+function openPlus(g) {
+  const box = $('#goal'), p = progress(g);
+  box.innerHTML = `<h2>${esc(g.title)}</h2><form class="form" novalidate>
+    <label>加多少${g.unit ? `（${esc(g.unit)}）` : ''}<input name="n" type="number" inputmode="decimal" min="0" step="any" value="1"></label>
+    <p class="soft">${num(p.now)} / ${num(p.all)} ${esc(p.unit)}</p><p class="err" role="alert"></p>
+    <div class="btns"><button type="submit" class="btn main">加上</button><button type="button" class="btn" data-close>取消</button></div></form>`;
+  const f = box.querySelector('form');
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    const n = +f.elements.n.value;
+    if (!(n > 0)) { f.querySelector('.err').textContent = '请填一个大于 0 的数。'; return; }
+    if (await goalAct(g, { ...g, value: (g.value || 0) + n })) box.close(); else f.querySelector('.err').textContent = '没有存上，可以再点一次。';
+  };
+  box.showModal(); f.elements.n.select();
+}
+async function goalClick(d) {
+  if (d.level) { state.level = d.level; return renderGoals(); }
+  if (d.gstep) { state.gat = periodOf(state.level, state.gat, +d.gstep)[0]; return renderGoals(); }
+  if ('gnow' in d) { state.gat = state.today; return renderGoals(); }
+  if ('newgoal' in d) return openGoal(newGoal(), true);
+  if (d.split) return splitGoal(d.split);
+  if (d.fold) { if (!state.open.delete(d.fold)) state.open.add(d.fold); return renderGoals(); }
+  if (d.goup) { const g = goalById(d.goup); state.level = g.level; state.gat = keyDate(g.at); state.open.add(g.id); return renderGoals(); }
+  const g = goalById(d.goal || d.check || d.plus || d.gotime || d.tonow);
+  if (!g) return;
+  if (d.goal) openGoal(g);
+  else if (d.check) goalAct(g, { ...g, done: g.done ? null : new Date().toISOString() });
+  else if (d.plus) openPlus(g);
+  else if (d.tonow) act(() => putGoal({ ...g, at: dateKey(periodOf(g.level, state.today)[0]) }));
+  else if (d.gotime) { state.pick.cat = g.cat; state.page = 'timer'; render(); savePick(); if ($('#task')) $('#task').value = g.title; scrollTo(0, 0); }
 }
 
 /* ---------- 开始 / 停止 / 住心 ---------- */
@@ -456,6 +631,7 @@ document.addEventListener('click', async ev => {
   else if ('focus' in d) { state.focus = state.focus === d.focus ? null : d.focus; renderStats(); }
   else if ('cats' in d) openCats();
   else if ('editcat' in d) openCat(d.editcat);
+  else if (b.closest('#page-goals')) goalClick(d);
   else if (b.id === 'open-setup') openSetup();
   else if ('close' in d) b.closest('dialog').close();
   else if ('token' in d) { b.disabled = true; try { openSetup(await Store.newToken()); } catch (e) { b.disabled = false; toast(errText(e)); } }

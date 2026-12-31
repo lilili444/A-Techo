@@ -43,9 +43,10 @@ h1, h2, p { margin: 0; font-weight: 400; }
 .chip[aria-pressed="true"] { border-color: var(--c); background: color-mix(in srgb, var(--c) 24%, var(--paper)); }
 .chip.plain { border-color: transparent; padding: 4px; font-size: 14px; color: var(--ink-soft); }
 .mode { margin-top: 20px; display: grid; gap: 12px; }
-.seg { display: flex; border: 1.5px solid var(--ink); border-radius: 12px 9px 13px 8px; overflow: hidden; }
-.seg button { flex: 1; min-height: 40px; border: 0; background: none; }
-.seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+/* 一条横线，选中的那段加粗 */
+.seg { display: flex; border-bottom: 1px solid var(--rule); }
+.seg button { flex: 1; min-height: 44px; margin-bottom: -1px; border: 0; border-bottom: 2.5px solid transparent; border-radius: 0; background: none; color: var(--ink-soft); }
+.seg button[aria-pressed="true"] { border-bottom-color: var(--ink); color: var(--ink); }
 .mins { display: flex; align-items: center; justify-content: space-between; }
 .mins button { width: 40px; height: 40px; padding: 0; border: 1.5px solid transparent; border-radius: 50%; background: none; font-size: 18px; }
 .mins button[aria-pressed="true"] { border-color: var(--ink); }
@@ -88,8 +89,33 @@ h1, h2, p { margin: 0; font-weight: 400; }
 .list small { display: block; font-size: 14px; color: var(--ink-soft); }
 .list .len { font-size: 15px; }
 
+/* ---------- 目标（--c 是类别的颜色） ---------- */
+.goals { list-style: none; margin: 0; padding: 0; display: grid; gap: 20px; }
+.g-row { display: flex; align-items: center; gap: 10px; }
+.tick { flex: none; position: relative; width: 17px; height: 17px; padding: 0; border: 1.5px solid var(--ink); border-radius: 50%; background: none; }
+.tick::before { content: ""; position: absolute; inset: -14px -9px -14px -14px; }   /* 手指点的范围大一点 */
+.tick[aria-pressed="true"] { background: var(--ink); }
+.tick[aria-pressed="true"]::after { content: ""; position: absolute; left: 4.5px; top: 1.5px; width: 5px; height: 8px; border: solid var(--paper); border-width: 0 1.5px 1.5px 0; transform: rotate(40deg); }
+.tick:disabled { cursor: default; }
+.g-bar { flex: 1; min-width: 0; position: relative; min-height: 42px; padding: 7px 12px; font-size: 17px; border: 0; border-radius: 10px 8px 11px 7px; overflow: hidden; background: var(--track); text-align: left; line-height: 1.4; }
+.g-bar i { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--c) 55%, var(--paper)); transition: width .3s; }
+.g-bar span { position: relative; overflow-wrap: anywhere; }
+.g-bar.flat { background: none; padding: 4px 0; min-height: 34px; }
+.goal.done > .g-row .g-bar.flat span { color: var(--ink-soft); text-decoration: line-through; }
+.g-plus { flex: none; width: 40px; height: 44px; margin-right: -8px; padding: 0; border: 0; background: none; font-size: 28px; line-height: 1; }
+.g-meta { display: flex; flex-wrap: wrap; column-gap: 14px; padding: 4px 0 0 27px; font-size: 14px; color: var(--ink-soft); }
+.g-meta .nums b { font-weight: 400; margin-left: 10px; }
+.g-meta button { border: 0; background: none; padding: 4px 0; margin: -4px 0; text-align: left; color: var(--ink); overflow-wrap: anywhere; }
+/* 小目标：靠缩进、稍矮稍浅的进度条区分，不画竖线。缩进 27px 正好让圆圈对齐上级的进度条 */
+.goals.kids { margin: 12px 0 0 27px; gap: 12px; }
+.goals.kids .g-bar { min-height: 32px; padding: 3px 11px; font-size: 15px; }
+.goals.kids .g-bar i { background: color-mix(in srgb, var(--c) 36%, var(--paper)); }
+[data-newgoal] { font-size: 26px; line-height: 1; }
+.goals.kids .g-bar.flat { padding-left: 0; }
+.goals.kids .g-meta { font-size: 13px; }
+
 /* ---------- 统计 ---------- */
-#page-stats { gap: 16px; }
+#page-stats, #page-goals { gap: 16px; }
 .ring { position: relative; width: min(270px, 78%); margin: 4px auto 12px; }
 .donut { display: block; width: 100%; }
 .donut [data-focus] { cursor: pointer; transition: opacity .15s; }
@@ -117,6 +143,9 @@ dialog::backdrop { background: rgba(var(--shadow), .38); }
 dialog h2 { font-size: 21px; margin-bottom: 14px; }
 .form { display: grid; gap: 16px; }
 .pair { display: grid; grid-template-columns: 64px 1fr; gap: 16px; }
+.pair.even { grid-template-columns: 1fr 1fr; align-items: end; }
+.form .tickbox { display: flex; align-items: center; gap: 10px; font-size: 16px; color: var(--ink); }
+.form .tickbox input { width: 20px; min-height: 20px; height: 20px; accent-color: var(--ink); }
 .gap { margin-top: 18px; }
 .swatches { display: flex; justify-content: space-between; }
 .swatches button { width: 34px; height: 34px; border: 3px solid var(--paper); border-radius: 50%; padding: 0; }
