@@ -1,6 +1,6 @@
 /* 本地预览用的假数据：打开 网址/?mock 时加载，不连 Supabase，刷新就恢复原样。加 &running 是正在计时的样子 */
 (function () {
-  const db = { sessions: new Map(), meta: new Map(), goals: new Map() }, now = new Date();
+  const db = { sessions: new Map(), meta: new Map(), goals: new Map(), habits: new Map(), checks: new Map(), wishes: new Map() }, now = new Date();
   const add = (days, h, m, mins, cat, task = '') => {
     const a = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, h, m), id = 'mock-' + db.sessions.size;
     if (a.getTime() + mins * 60000 < now) db.sessions.set(id, { id, kind: !mins ? 'skip' : cat === 'phone' ? 'scroll' : 'timer', cat, task, start: a.toISOString(), end: new Date(a.getTime() + mins * 60000).toISOString() });
@@ -31,11 +31,22 @@
   goal('w6', 'week', '修完第一组照片', 'check', { cat: 'make', parent: 'm3', done: '2027-01-06T00:00:00Z' });
   goal('d1', 'day', '读第三章', 'count', { target: 1, unit: '章', cat: 'work', parent: 'w1' });
   goal('d2', 'day', '洗衣服', 'check', { cat: 'life' });
+  // 打卡：去年到今天
+  const habit = (id, name, color, per, times, hit) => {
+    db.habits.set(id, { id, name, color, per, times, createdAt: `2026-01-01T00:00:0${db.habits.size}Z` });
+    for (let d = new Date(y - 1, 0, 1), i = 0; d <= now; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1), i++) if (hit(d.getDay(), i)) db.checks.set(`${id}:${key(d)}`, { id: `${id}:${key(d)}`, habit: id, date: key(d) });
+  };
+  habit('climb', '攀岩', '#6fa564', 'week', 1, (w, i) => w === (i % 3 ? 6 : 0) && i % 17);
+  habit('read', '阅读', '#c05f45', 'day', 1, (w, i) => i * i % 11 % 4 !== 3);
+  habit('sleep', '早睡', '#8f74cf', 'day', 1, (w, i) => i % 13 > 5 && i % 5);
+  habit('draw', '画画', '#e8962a', 'week', 2, (w, i) => w === 3 || w === 0 && i % 4);
+  goal('y4', 'year', '攀岩 52 次', 'habit', { target: 52, habit: 'climb' });
+  [['去海边看一次日出'], ['攀岩 V4', `${y}-01-07`], ['读 24 本书'], ['拍一次生日写真', `${y}-01-05`], ['学会游泳'], ['给腊肠狗画一本小书，要有封面、扉页和一点点故事', `${y}-01-02`], ['去露营']].forEach(([title, done], i) => db.wishes.set('q' + i, { id: 'q' + i, year: y, title, done: done || null, createdAt: `2027-01-01T00:00:0${i}Z` }));
   window.__PLAN_TEST_STORE__ = {
     ready: true, session: async () => true, login: async () => {},
     all: async s => structuredClone([...db[s].values()]),
     put: async (s, o) => { if (window.__FAIL__) throw new Error('Failed to fetch'); db[s].set(o.id, structuredClone(o)); },
-    del: async (s, id) => { db[s].delete(id); },
+    del: async (s, id) => { if (window.__FAIL__) throw new Error('Failed to fetch'); db[s].delete(id); },
     newToken: async () => '示例口令-不能用',
   };
 })();

@@ -5,6 +5,7 @@
   --ink: #1d1d1d;        /* 正文、按钮、选中、住心的印章 */
   --ink-soft: #6f6f6f;   /* 次要文字 */
   --rule: #dedede;       /* 细线 */
+  --faint: #b5b5b5;      /* 打卡页还没涂的数字、小点 */
   --track: #f3f3f3;      /* 进度条、空圆环的底 */
   --up: #5c8030;         /* 比上一段多 */
   --down: #b8483f;       /* 比上一段少 */
@@ -29,7 +30,7 @@ h1, h2, p { margin: 0; font-weight: 400; }
 .book { max-width: 520px; margin: 0 auto; padding: 26px 20px 40px; display: grid; gap: 30px; }
 .tabs { display: flex; gap: 20px; }
 .tabs button { border: 0; background: none; padding: 4px 0; font-size: 27px; line-height: 1.3; color: var(--ink-soft); opacity: .6; }
-.tabs #to-cats { margin-left: auto; padding: 8px 0; font-size: 14px; opacity: 1; }
+.tabs .link { margin-left: auto; padding: 8px 0; font-size: 14px; opacity: 1; }
 .tabs button[aria-current="true"] { color: var(--ink); opacity: 1; }
 .page { display: grid; gap: 30px; }
 .link { border: 0; background: none; padding: 8px 0; font-size: 14px; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 4px; }
@@ -110,12 +111,70 @@ h1, h2, p { margin: 0; font-weight: 400; }
 .goals.kids { margin: 12px 0 0 27px; gap: 12px; }
 .goals.kids .g-bar { min-height: 32px; padding: 3px 11px; font-size: 15px; }
 .goals.kids .g-bar i { background: color-mix(in srgb, var(--c) 36%, var(--paper)); }
-[data-newgoal] { font-size: 26px; line-height: 1; }
+[data-newgoal], .wish-in span:last-child { font-size: 26px; line-height: 1; }
 .goals.kids .g-bar.flat { padding-left: 0; }
 .goals.kids .g-meta { font-size: 13px; }
 
+/* ---------- 打卡 ---------- */
+.pen { position: absolute; pointer-events: none; overflow: visible; mix-blend-mode: multiply; }   /* 荧光笔的笔触，在 habits.js 的 pen() 里画 */
+.back { flex: none; width: 40px; height: 44px; padding: 0; border: 0; background: none; font-size: 20px; text-align: left; }
+.h-table.wide { overflow-x: auto; }   /* 习惯太多放不下时左右滑，日期留在左边 */
+.h-table.wide .d { position: sticky; left: 0; z-index: 1; background: var(--paper); }
+.h-names, .h-days { display: grid; }
+.h-names { position: sticky; top: 0; z-index: 1; background: var(--paper); padding-bottom: 6px; }
+.h-names button { min-height: 52px; padding: 4px 2px; border: 0; background: none; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.h-names small { display: block; font-size: 13px; color: var(--ink-soft); }
+.h-days { position: relative; }
+.h-days .d { height: 30px; line-height: 30px; font-size: 14px; color: var(--ink-soft); white-space: nowrap; }
+.h-days .d i { font-style: normal; font-size: 13px; color: var(--faint); margin-left: 5px; }
+.h-days .d.today { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; }
+.h-days .line { box-shadow: 0 -1px var(--rule); }
+.h-days button { position: relative; display: block; width: 100%; height: 30px; padding: 0; border: 0; background: none; }
+.h-days button::after { content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px; border-radius: 50%; background: var(--faint); }
+.h-days button.on::after { display: none; }
+.h-days button:disabled { cursor: default; } .h-days button:disabled::after { opacity: .5; }
+.h-pick { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; }
+.h-pick button:not(.back) { min-height: 44px; padding: 4px 2px; border: 0; background: none; color: var(--ink-soft); }
+.h-pick [aria-pressed="true"] span { color: var(--ink); border-bottom: 2.5px solid var(--ink); padding-bottom: 2px; }
+.h-wk, .h-row { display: grid; grid-template-columns: repeat(7, 1fr) 26px; text-align: center; }
+.h-wk { font-size: 13px; color: var(--ink-soft); }
+.h-row { position: relative; align-items: center; height: 54px; }
+.h-row button { position: relative; height: 54px; padding: 0; border: 0; background: none; font-size: 19px; color: var(--ink-soft); }
+.h-row button.on, .h-row button.today { color: var(--ink); }
+.h-row button.today { text-decoration: underline; text-underline-offset: 5px; }
+.h-row button:disabled { color: var(--faint); cursor: default; }
+.h-foot { display: flex; align-items: baseline; gap: 14px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.h-foot .n { margin-left: auto; } .h-foot b, .s-habits b, .wish-sum b { font-weight: 400; font-size: 27px; color: var(--ink); }
+
+/* ---------- MY 100 ---------- */
+.wish-in { width: 100%; min-height: 52px; margin-top: 14px; padding: 0 2px; display: flex; align-items: center; gap: 12px; border: 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); background: none; }
+.wish-in .soft { margin-left: auto; } .wish-in span:last-child { font-size: 18px; }
+#wish-top .bar-head { justify-content: flex-start; }
+.arrows.year { margin-left: auto; display: flex; align-items: center; color: var(--ink-soft); font-size: 16px; }
+.arrows.year button { width: 34px; }
+.wish-sum { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+.wish-sum p { color: var(--ink-soft); }
+.wish-sum circle { fill: var(--faint); } .wish-sum circle.w { fill: none; stroke: var(--ink-soft); }
+.wishes { list-style: none; margin: 0; padding: 0; }
+.wishes li, .wish-new { min-height: 46px; display: grid; grid-template-columns: 34px 1fr auto 26px; align-items: center; column-gap: 6px; border-bottom: 1px dashed var(--rule); }
+.wishes b, .wish-new b { font-weight: 400; font-size: 13px; color: var(--ink-soft); }
+.w-text { position: relative; min-height: 46px; padding: 8px 0; border: 0; background: none; text-align: left; line-height: 1.7; }
+.w-text > span { position: relative; overflow-wrap: anywhere; }
+.wishes time { font-size: 14px; color: var(--ink-soft); }
+.wishes .tick { justify-self: end; }
+#wish-new { grid-column: 2 / -1; min-height: 46px; padding: 0; border: 0; background: none; border-radius: 0; color: var(--ink); font-size: 17px; }
+#wish-new:focus { outline: 0; } .wish-new:focus-within { border-bottom: 1px solid var(--ink); }
+
 /* ---------- 统计 ---------- */
-#page-stats, #page-goals { gap: 16px; }
+.kinds { display: flex; gap: 18px; margin-top: -14px; }
+.kinds button { min-height: 40px; padding: 0; border: 0; background: none; color: var(--ink-soft); }
+.kinds [aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 6px; }
+.s-habits { display: grid; gap: 22px; }
+.s-habits .t { display: flex; justify-content: space-between; align-items: baseline; }
+.s-strip { position: relative; display: grid; align-items: center; text-align: center; color: var(--faint); }
+.s-strip span { position: relative; } .s-strip .on { color: var(--ink); }
+.s-year { display: block; } .s-year text { font-size: 11px; fill: var(--ink-soft); } .s-year circle { fill: var(--faint); }
+#page-stats, #page-goals, #page-habits { gap: 16px; }
 .ring { position: relative; width: min(270px, 78%); margin: 4px auto 12px; }
 .donut { display: block; width: 100%; }
 .donut [data-focus] { cursor: pointer; transition: opacity .15s; }
@@ -169,4 +228,4 @@ dialog h2 { font-size: 21px; margin-bottom: 14px; }
 .copy code { font-size: 13px; overflow-wrap: anywhere; }
 .copy button { border: 1px solid var(--rule); background: none; border-radius: 8px; min-height: 40px; padding: 0 12px; font-size: 14px; }
 .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); background: var(--ink); color: var(--paper); padding: 9px 16px; border-radius: 9px; font-size: 15px; z-index: 5; }
-@media (max-width: 380px) { .clock { font-size: 52px; } .mins button { width: 34px; } }
+@media (max-width: 380px) { .tabs { gap: 14px; } .tabs button:not(.link) { font-size: 24px; } .clock { font-size: 52px; } .mins button { width: 34px; } }
