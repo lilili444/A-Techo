@@ -39,22 +39,37 @@ h1, h2, p { margin: 0; font-weight: 400; }
 .card { padding: 24px 22px 22px; border: 1.5px solid var(--ink); border-radius: 16px 10px 18px 9px / 10px 17px 9px 15px; }
 
 /* ---------- 现在（--c 是类别的颜色，在“类别”里选） ---------- */
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chips.sub { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--rule); }
+/* 大类是索引贴，连着下面的框；框里是小类，右下角的铅笔是编辑类别 */
+.tops { position: relative; z-index: 1; display: flex; gap: 4px; padding: 0 10px; margin-bottom: -1px; overflow-x: auto; scrollbar-width: none; }
+.tops::-webkit-scrollbar { display: none; }
+.tops button { flex: none; min-height: 36px; padding: 4px 13px; border: 1px solid var(--rule); border-radius: 10px 8px 0 0; background: var(--track); font-size: 15px; color: var(--ink-soft); }
+.tops [aria-pressed="true"] { border-bottom-color: var(--paper); background: var(--paper); color: var(--ink); }
+.tops button:focus-visible { outline-offset: -3px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 12px; border: 1px solid var(--rule); border-radius: 12px 9px 13px 8px; }
+.pencil { align-self: flex-end; margin-left: auto; width: 32px; height: 40px; padding: 0; display: grid; place-items: center; border: 0; background: none; }
+.pencil svg { width: 19px; fill: none; stroke: var(--ink-soft); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
 .chip { min-height: 40px; padding: 4px 13px; border: 1.5px solid var(--rule); border-radius: 12px 9px 13px 8px; background: none; font-size: 16px; }
 .chip[aria-pressed="true"] { border-color: var(--c); background: color-mix(in srgb, var(--c) 24%, var(--paper)); }
-.mode { margin-top: 20px; display: grid; gap: 12px; }
 /* 一条横线，选中的那段加粗 */
 .seg { display: flex; border-bottom: 1px solid var(--rule); }
 .seg button { flex: 1; min-height: 44px; margin-bottom: -1px; border: 0; border-bottom: 2.5px solid transparent; border-radius: 0; background: none; color: var(--ink-soft); }
 .seg button[aria-pressed="true"] { border-bottom-color: var(--ink); color: var(--ink); }
-.mins { display: flex; align-items: center; justify-content: space-between; }
+.mins { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; }
 .mins button { width: 40px; height: 40px; padding: 0; border: 1.5px solid transparent; border-radius: 50%; background: none; font-size: 18px; }
 .mins button[aria-pressed="true"] { border-color: var(--ink); }
 .mins label { font-size: 14px; color: var(--ink-soft); white-space: nowrap; }
 .mins input { width: 54px; height: 40px; border: 0; border-bottom: 1.5px solid var(--rule); border-radius: 0; background: none; text-align: center; font-size: 18px; color: var(--ink); margin-right: 5px; }
-#task { width: 100%; border: 0; border-bottom: 1.5px solid var(--rule); border-radius: 0; background: none; padding: 9px 2px; margin: 14px 0 20px; font-size: 18px; }
+/* 备注，右边是正计时 / 倒计时，点一下切换 */
+.note { display: flex; align-items: center; gap: 12px; margin-top: 14px; border-bottom: 1.5px solid var(--rule); }
+.note:focus-within { border-color: var(--ink); }
+#task { flex: 1; min-width: 0; border: 0; border-radius: 0; background: none; padding: 9px 2px; font-size: 18px; }
 #task:focus, .mins input:focus { outline: 0; border-color: var(--ink); }
+.note button { flex: none; min-height: 44px; padding: 0; border: 0; background: none; font-size: 15px; color: var(--ink-soft); }
+.note button::after { content: ""; display: inline-block; margin-left: 7px; border: 4px solid transparent; border-top-color: currentColor; transform: translateY(2px); }
+.note [aria-expanded="true"] { color: var(--ink); }
+.note [aria-expanded="true"]::after { transform: translateY(-2px) rotate(180deg); }
+#now > .btns { margin-top: 20px; }
+#now, #page-timer { min-width: 0; }
 #task::placeholder { color: var(--ink-soft); opacity: .65; }
 .running .what { font-size: 20px; }
 .clock { width: max-content; max-width: 100%; font-size: 62px; line-height: 1.2; font-variant-numeric: tabular-nums; margin: 2px 0 8px; border-bottom: 5px solid var(--c); }

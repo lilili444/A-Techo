@@ -12,7 +12,7 @@
    时间存 UTC，显示时换成这台设备的当地时间。计时只看开始和结束的时间点，网页关掉也不影响。
    和一卷磁带在同一个域名下：localStorage 如果要用，名字一律以 techo: 开头，免得撞名。
    ============================================================ */
-const APP_VERSION = '0.7.0';   // 和 index.html 里的 ?v= 保持一致
+const APP_VERSION = '0.8.0';   // 和 index.html 里的 ?v= 保持一致
 
 const Store = window.__PLAN_TEST_STORE__ || (() => {
   const cfg = window.JOURNAL_CONFIG || {};
@@ -103,7 +103,7 @@ const state = {
   habits: [], habitOrder: [], checks: new Set(), hat: today0(), habit: null, view: 'time',   // 打卡：看哪个月、打开了哪个习惯的月历；view 是统计看计时还是打卡
   wishes: [], wish: false, wyear: today0().getFullYear(),   // MY 100：是不是打开着、哪一年
   level: 'week', gat: today0(), open: new Set(),   // 目标：看哪一级、哪一段、展开了哪些
-  pick: readPref('pick', { cat: 'work', mode: 'up', mins: 25 }),
+  pick: { ...readPref('pick', { cat: 'work', mins: 25 }), mode: 'up' },   // 每次打开都是正计时
 };
 const LOST = { id: '', name: '无类别', emoji: '', color: COLORS[7] };
 const catById = id => state.cats.find(c => c.id === id) || LOST;
@@ -169,7 +169,6 @@ function render() {
     state.today = now;
   }
   document.querySelectorAll('[data-page]').forEach(b => b.setAttribute('aria-current', b.dataset.page === state.page));
-  $('#to-cats').hidden = state.page !== 'timer';
   $('#to-habits').hidden = state.page !== 'habits';
   $('#page-habits').hidden = state.page !== 'habits';
   $('#page-timer').hidden = state.page !== 'timer';
@@ -181,11 +180,12 @@ const seg = (name, list, cur) => `<div class="seg">${list.map(([v, t]) => `<butt
 const chip = (c, on) => `<button type="button" class="chip" data-cat="${esc(c.id)}" aria-pressed="${on}" style="--c:${colorOf(c)}">${catName(c)}</button>`;
 
 const SKIP = '<button type="button" class="btn" data-do="skip">住心</button>';
+const PENCIL = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 16.5l.9-3.8L13.6 3.5a1.4 1.4 0 0 1 2 0l.9.9a1.4 1.4 0 0 1 0 2L7.3 15.6zM12 5.1l2.9 2.9"/></svg>';
 function renderNow(force) {
   const box = $('#now'), run = running();
   const key = run ? JSON.stringify([run, catOf(run)]) : JSON.stringify([state.pick, state.cats]);
   if (!force && box.dataset.key === key) return tick();   // 没变就不重画，免得打断正在打的字
-  const typed = $('#task') ? $('#task').value : '';
+  const typed = $('#task') ? $('#task').value : '', slid = box.querySelector('.tops') ? box.querySelector('.tops').scrollLeft : 0;
   box.dataset.key = key;
   if (run) {
     const c = catOf(run), from = new Date(run.start);
@@ -199,14 +199,20 @@ function renderNow(force) {
   }
   const p = state.pick;
   if (catById(p.cat) === LOST || isOff(catById(p.cat))) p.cat = (tops()[0] || catById('phone')).id;
-  const c = catById(p.cat), top = topOf(c), sub = kids(top.id);
+  // 大类只是分类：有小类的，换成上次在这一类里用的小类（没用过就第一个）；没有小类的，自己就是一个选项
+  const top = topOf(catById(p.cat)), sub = kids(top.id);
+  if (sub.length && p.cat === top.id) p.cat = (sub.find(x => x.id === (p.last || {})[top.id]) || sub[0]).id;
+  p.last = { ...p.last, [top.id]: p.cat };
+  box.dataset.key = JSON.stringify([p, state.cats]);
+  const c = catById(p.cat);
   box.innerHTML = `
-    <div class="chips">${tops().map(x => chip(x, x === top)).join('')}</div>
-    ${sub.length ? `<div class="chips sub">${sub.map(x => chip(x, x === c)).join('')}</div>` : ''}
-    <div class="mode">${seg('mode', [['up', '正计时'], ['down', '倒计时']], p.mode)}
-    ${p.mode === 'down' ? `<div class="mins">${[5, 15, 25, 45, 60].map(m => `<button type="button" data-mins="${m}" aria-pressed="${m === p.mins}">${m}</button>`).join('')}<label><input id="mins" type="number" inputmode="numeric" min="1" max="720" value="${p.mins}" aria-label="倒计时分钟数">分钟</label></div>` : ''}</div>
-    <input id="task" maxlength="200" autocomplete="off" aria-label="备注" placeholder="备注" value="${esc(typed)}">
+    <div class="tops">${tops().map(x => `<button type="button" data-cat="${esc(x.id)}" aria-pressed="${x === top}">${esc(x.name)}</button>`).join('')}</div>
+    <div class="chips">${(sub.length ? sub : [top]).map(x => chip(x, x === c)).join('')}<button type="button" class="pencil" data-cats aria-label="编辑类别">${PENCIL}</button></div>
+    <div class="note"><input id="task" maxlength="200" autocomplete="off" aria-label="备注" placeholder="备注" value="${esc(typed)}"><button type="button" data-mode="${p.mode === 'down' ? 'up' : 'down'}" aria-expanded="${p.mode === 'down'}">${p.mode === 'down' ? '倒计时' : '正计时'}</button></div>
+    ${p.mode === 'down' ? `<div class="mins">${[5, 15, 25, 45, 60].map(m => `<button type="button" data-mins="${m}" aria-pressed="${m === p.mins}">${m}</button>`).join('')}<label><input id="mins" type="number" inputmode="numeric" min="1" max="720" value="${p.mins}" aria-label="倒计时分钟数">分钟</label></div>` : ''}
     <div class="btns"><button type="button" class="btn main" data-do="start">开始</button>${SKIP}</div>`;
+  const row = box.querySelector('.tops'), on = row.querySelector('[aria-pressed="true"]');   // 大类多了左右滑，选中的那个要看得见
+  row.scrollLeft = Math.min(Math.max(slid, on.offsetLeft + on.offsetWidth + 10 - row.clientWidth), on.offsetLeft - 10);
 }
 const heldToday = () => skipsIn(state.today.getTime(), addDays(state.today, 1).getTime());
 let finishing = false;
@@ -360,11 +366,12 @@ async function doTimer(what) {
   const s = make(p.cat, task, t, null);
   s.mode = p.mode;
   if (p.mode === 'down') s.target = p.mins;
-  await act(async () => {
+  const ok = await act(async () => {
     await closeExpired();
     try { await Store.put('sessions', s); }
     catch (e) { if (e.code !== '23505') throw e; }   // 别的设备刚点了开始：直接显示那一个
   });
+  if (ok) { p.mode = 'up'; writePref('pick', p); }   // 倒计时用完一次就回到正计时
 }
 
 /* ---------- 修改 / 补记 / 删除 ---------- */

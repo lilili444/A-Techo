@@ -8,13 +8,13 @@
 <title>一本手账</title>
 <link rel="icon" href="favicon-32.png?v=2" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="icon-180.png?v=3">
-<link rel="stylesheet" href="style.css?v=0.7.0">
+<link rel="stylesheet" href="style.css?v=0.8.0">
 <!-- 手写感的字体（霞鹜文楷）。没加载出来时用系统的楷体，不挡住页面 -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" media="print" onload="this.media='all'">
 </head>
 <body>
 <main class="book" id="book" hidden>
-  <nav class="tabs" aria-label="页面"><button type="button" data-page="timer">计时</button><button type="button" data-page="goals">目标</button><button type="button" data-page="habits">打卡</button><button type="button" data-page="stats">统计</button><button type="button" class="link" id="to-cats" data-cats>类别</button><button type="button" class="link" id="to-habits" data-habits hidden>习惯</button></nav>
+  <nav class="tabs" aria-label="页面"><button type="button" data-page="timer">计时</button><button type="button" data-page="goals">目标</button><button type="button" data-page="habits">打卡</button><button type="button" data-page="stats">统计</button><button type="button" class="link" id="to-habits" data-habits hidden>习惯</button></nav>
   <div class="page" id="page-timer">
     <section id="now" aria-label="现在"></section>
     <section id="day" aria-label="这一天"></section>
@@ -43,12 +43,12 @@
 <dialog id="setup" aria-label="设置快捷指令"></dialog>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="config.js?v=0.7.0"></script>
+<script src="config.js?v=0.8.0"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.9"></script>
 <!-- 本地预览：网址后面加 ?mock 用假数据，不连 Supabase -->
 <script>if (/[?&]mock\b/.test(location.search)) document.write('<script src="mock.js"><\/script>');</script>
-<script src="habits.js?v=0.7.0"></script>
-<script src="goals.js?v=0.7.0"></script>
-<script src="app.js?v=0.7.0"></script>
+<script src="habits.js?v=0.8.0"></script>
+<script src="goals.js?v=0.8.0"></script>
+<script src="app.js?v=0.8.0"></script>
 </body>
 </html>
