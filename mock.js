@@ -48,6 +48,7 @@
     put: async (s, o) => { if (window.__FAIL__) throw new Error('Failed to fetch'); db[s].set(o.id, structuredClone(o)); },
     putAll: async (s, list) => { if (window.__FAIL__) throw new Error('Failed to fetch'); list.forEach(o => db[s].set(o.id, structuredClone(o))); },
     del: async (s, id) => { if (window.__FAIL__) throw new Error('Failed to fetch'); db[s].delete(id); },
+    delAll: async (s, ids) => { if (window.__FAIL__) throw new Error('Failed to fetch'); ids.forEach(id => db[s].delete(id)); },
     newToken: async () => '示例口令-不能用',
   };
 })();
