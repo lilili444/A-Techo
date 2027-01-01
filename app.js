@@ -7,12 +7,12 @@
               mode: 'up' 正计时 | 'down' 倒计时, target 倒计时的分钟数,
               start, end（null = 正在计时；skip 的 start 和 end 一样）, createdAt, updatedAt }
    meta 里 id 是 'cats' 的一条放全部类别：{ id: 'cats', list: [{ id, name, emoji, color, parent, off }] }
-              parent 是大类的 id（大类没有）；小类跟大类的颜色；off = 停用（以前的记录还在）
+              parent 是大类的 id（大类没有）；小类跟大类的颜色；off = 归档（以前的记录还在；大类归档了，它的小类也跟着收起来）
    倒计时到点就算结束（end = start + target），网页当时没开着，下次打开时补上。
    时间存 UTC，显示时换成这台设备的当地时间。计时只看开始和结束的时间点，网页关掉也不影响。
    和一卷磁带在同一个域名下：localStorage 如果要用，名字一律以 techo: 开头，免得撞名。
    ============================================================ */
-const APP_VERSION = '0.4.0';   // 和 index.html 里的 ?v= 保持一致
+const APP_VERSION = '0.5.0';   // 和 index.html 里的 ?v= 保持一致
 
 const Store = window.__PLAN_TEST_STORE__ || (() => {
   const cfg = window.JOURNAL_CONFIG || {};
@@ -32,6 +32,9 @@ const Store = window.__PLAN_TEST_STORE__ || (() => {
       }
     },
     async put(store, obj) { check(await sb.from('plan_records').upsert({ user_id: userId, store, id: obj.id, data: obj, updated_at: new Date().toISOString() }, { onConflict: 'user_id,store,id' })); },
+    async putAll(store, list) {   // 一次存很多条
+      for (let i = 0; i < list.length; i += 500) check(await sb.from('plan_records').upsert(list.slice(i, i + 500).map(obj => ({ user_id: userId, store, id: obj.id, data: obj, updated_at: new Date().toISOString() })), { onConflict: 'user_id,store,id' }));
+    },
     async del(store, id) { check(await sb.from('plan_records').delete().eq('store', store).eq('id', id)); },
     async newToken() { return check(await sb.rpc('plan_new_token')); },
   };
@@ -83,7 +86,7 @@ const DEFAULT_CATS = [
   { id: 'sleep', name: '睡眠', emoji: '🛏️', parent: 'body' },
   { id: 'sport', name: '运动', emoji: '🏃', parent: 'body' },
   { id: 'fun', name: '娱乐', emoji: '🎢', color: COLORS[2] },
-  { id: 'phone', name: '玩手机', emoji: '📱', parent: 'fun' },   // 快捷指令记的都归这里，不能停用
+  { id: 'phone', name: '玩手机', emoji: '📱', parent: 'fun' },   // 快捷指令记的都归这里，不能归档
   { id: 'show', name: '看剧', emoji: '📺', parent: 'fun' },
   { id: 'life', name: '琐事', emoji: '🧺', color: COLORS[3] },
 ];
@@ -100,6 +103,7 @@ const LOST = { id: '', name: '无类别', emoji: '', color: COLORS[7] };
 const catById = id => state.cats.find(c => c.id === id) || LOST;
 const topOf = c => c.parent ? catById(c.parent) : c;
 const colorOf = c => topOf(c).color || LOST.color;
+const isOff = c => !!(c.off || topOf(c).off);   // 自己归档了，或者大类归档了
 const catOf = s => catById(s.cat || 'phone');
 const catName = c => `${c.emoji ? esc(c.emoji) + ' ' : ''}${esc(c.name)}`;
 const kids = (id, all) => state.cats.filter(c => c.parent === id && (all || !c.off));
@@ -187,7 +191,7 @@ function renderNow(force) {
     return tick();
   }
   const p = state.pick;
-  if (catById(p.cat) === LOST || catById(p.cat).off) p.cat = (tops()[0] || catById('phone')).id;
+  if (catById(p.cat) === LOST || isOff(catById(p.cat))) p.cat = (tops()[0] || catById('phone')).id;
   const c = catById(p.cat), top = topOf(c), sub = kids(top.id);
   box.innerHTML = `
     <div class="chips">${tops().map(x => chip(x, x === top)).join('')}</div>
@@ -359,7 +363,7 @@ async function doTimer(what) {
 
 /* ---------- 修改 / 补记 / 删除 ---------- */
 function catOptions(cur) {
-  const opt = (c, pre) => c.off && c.id !== cur ? '' : `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${pre}${catName(c)}</option>`;
+  const opt = (c, pre) => isOff(c) && c.id !== cur ? '' : `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${pre}${catName(c)}</option>`;
   return (catById(cur) === LOST ? '<option value="">无</option>' : '') + tops(true).map(t => opt(t, '') + kids(t.id, true).map(c => opt(c, '\u3000')).join('')).join('');
 }
 function openEdit(id) {
@@ -400,18 +404,29 @@ function openEdit(id) {
 
 /* ---------- 编辑类别 ---------- */
 const saveCats = list => act(() => Store.put('meta', { id: 'cats', list, updatedAt: new Date().toISOString() }));
-function openCats() {
-  const box = $('#cats'), row = c => `<div class="cat-line"><button type="button" class="cat-row${c.off ? ' off' : ''}" data-editcat="${esc(c.id)}">${c.parent ? '' : `<i class="dot" style="background:${colorOf(c)}"></i>`}<span>${catName(c)}</span>${c.off ? '<span class="soft">停用</span>' : ''}</button><button type="button" class="grip" aria-label="拖动排序：${esc(c.name)}"></button></div>`;
-  box.innerHTML = `<h2>类别</h2><div class="cat-list" id="cat-list">${tops(true).map(t => `<div class="cat-item" data-id="${esc(t.id)}" ${t.off ? 'data-off' : ''}>${row(t)}<div class="cat-kids">${kids(t.id, true).map(c => `<div class="cat-item kid" data-id="${esc(c.id)}">${row(c)}</div>`).join('')}</div></div>`).join('')}</div>
+const FOLDER = '<svg class="folder" viewBox="0 0 18 14" aria-hidden="true"><path d="M1 12.2V2.3Q1 1 2.3 1H6.4L8.3 3.2H15.7Q17 3.2 17 4.5V12.2Q17 13 15.7 13H2.3Q1 13 1 12.2Z"/></svg>';
+// 平时的列表，最下面是“归档”；inBox = 打开“归档”。归档的大类连着它的小类，单独归档的小类自己一行
+function openCats(inBox) {
+  const box = $('#cats'), old = state.cats.filter(c => c.off && !(c.parent && topOf(c).off));
+  const row = (c, dot) => `<div class="cat-line"><button type="button" class="cat-row" data-editcat="${esc(c.id)}">${dot ? `<i class="dot" style="background:${colorOf(c)}"></i>` : ''}<span>${catName(c)}</span></button>${inBox ? '' : `<button type="button" class="grip" aria-label="拖动排序：${esc(c.name)}"></button>`}</div>`;
+  const item = (t, sub) => `<div class="cat-item" data-id="${esc(t.id)}">${row(t, true)}<div class="cat-kids">${sub.map(c => `<div class="cat-item kid" data-id="${esc(c.id)}">${row(c)}</div>`).join('')}</div></div>`;
+  box.innerHTML = inBox ? `<div class="cat-head"><button type="button" class="back" data-cats aria-label="返回">←</button><h2>归档</h2></div>
+    <div class="cat-list">${old.map(t => item(t, kids(t.id, true))).join('')}</div>
+    <div class="btns gap"><button type="button" class="btn" data-close>关闭</button></div>`
+    : `<h2>类别</h2><div class="cat-list" id="cat-list">${tops().map(t => item(t, kids(t.id))).join('')}</div>
+    <div class="cat-line"><button type="button" class="cat-row" data-cats="off">${FOLDER}<span>归档</span><span class="soft">${old.length || ''}</span></button></div>
     <div class="btns gap"><button type="button" class="btn" data-editcat="" aria-label="新类别"><span class="plus">+</span></button><button type="button" class="btn" data-close>关闭</button></div>`;
   if (!box.open) box.showModal();
 }
 const saveOrder = list => list.id === 'habit-list' ? saveHabitOrder() : saveCatOrder();
-// 拖完以后，按页面上的样子存顺序和所属大类
+// 拖完以后，按页面上的样子存顺序和所属大类。归档的不在这个列表里，原样接在后面
 async function saveCatOrder() {
   const list = [], add = (el, parent) => { const c = catById(el.dataset.id); list.push(c.parent === parent ? c : { ...c, parent }); };
-  document.querySelectorAll('#cat-list > .cat-item').forEach(t => { add(t); t.querySelectorAll('.cat-item').forEach(k => add(k, t.dataset.id)); });
-  if (list.length === state.cats.length && JSON.stringify(list) !== JSON.stringify([...state.cats.filter(c => !c.parent).flatMap(t => [t, ...kids(t.id, true)])])) { if (!await saveCats(list)) openCats(); }
+  const offKids = id => kids(id, true).filter(c => c.off), rest = tops(true).filter(t => t.off).flatMap(t => [t, ...kids(t.id, true)]);
+  document.querySelectorAll('#cat-list > .cat-item').forEach(t => { add(t); t.querySelectorAll('.cat-item').forEach(k => add(k, t.dataset.id)); list.push(...offKids(t.dataset.id)); });
+  list.push(...rest);
+  const was = [...tops().flatMap(t => [t, ...kids(t.id), ...offKids(t.id)]), ...rest];
+  if (list.length === state.cats.length && JSON.stringify(list) !== JSON.stringify(was)) { if (!await saveCats(list)) openCats(); }
 }
 /* 按住把手上下拖。拖的那一条自己不动位置（只是浮起来跟着手指），动的是占位的空格 gap；松手才放进去，
    因为 iPhone 上正在按着的元素一旦被挪动，后面的触摸就收不到了。大类连着小类一起走，小类可以拖到别的大类里。 */
@@ -440,7 +455,7 @@ function placeCat() {
   const root = el.closest('.cat-list');
   let zone = root;
   if (kid) {
-    const all = [...zone.children].filter(t => !('off' in t.dataset) || t.contains(el));
+    const all = [...zone.children];
     zone = (all.filter(t => t.getBoundingClientRect().top <= at).pop() || all[0]).querySelector('.cat-kids');
   }
   const sibs = [...zone.children].filter(x => x !== el && x !== gap);
@@ -478,30 +493,63 @@ document.addEventListener('keydown', ev => {   // 键盘：选中把手后按上
   grip.focus(); saveOrder(el.closest('.cat-list'));
 });
 function openCat(id) {
-  const old = id ? catById(id) : null, box = $('#cats'), c = old || { name: '', emoji: '', color: COLORS[tops(true).length % COLORS.length] };
+  const old = id ? catById(id) : null, inBox = !!old && isOff(old), box = $('#cats'), c = old || { name: '', emoji: '', color: COLORS[tops(true).length % COLORS.length] };
   const hasKids = !!old && kids(id, true).length > 0;
   let color = c.color || colorOf(c);
   box.innerHTML = `<h2>${old ? '类别' : '新类别'}</h2><form class="form" novalidate>
     <div class="pair"><label>图标<input name="emoji" maxlength="8" autocomplete="off" value="${esc(c.emoji)}"></label><label>名字<input name="name" maxlength="20" autocomplete="off" value="${esc(c.name)}"></label></div>
-    ${hasKids ? '' : `<label>大类<select name="parent"><option value="">无</option>${tops().filter(t => t !== old).map(t => `<option value="${esc(t.id)}" ${c.parent === t.id ? 'selected' : ''}>${catName(t)}</option>`).join('')}</select></label>`}
+    ${hasKids ? '' : `<label>大类<select name="parent"><option value="">无</option>${tops(true).filter(t => t !== old && (!t.off || t.id === c.parent)).map(t => `<option value="${esc(t.id)}" ${c.parent === t.id ? 'selected' : ''}>${catName(t)}</option>`).join('')}</select></label>`}
     <div class="swatches" role="group" aria-label="颜色">${COLORS.map((x, i) => `<button type="button" data-color="${x}" aria-label="颜色 ${i + 1}" aria-pressed="${x === color}" style="background:${x}"></button>`).join('')}</div>
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-cats>取消</button></div>
-    ${!old || id === 'phone' || kids(id).some(x => x.id === 'phone') ? '' : `<button type="button" class="btn" data-off>${old.off ? '启用' : '停用'}</button>`}</form>`;
+    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-cats="${inBox ? 'off' : ''}">取消</button></div>
+    ${!old ? '' : `<div class="btns"><button type="button" class="btn" data-move>迁移数据</button>${id === 'phone' || kids(id, true).some(x => x.id === 'phone') || (c.parent && topOf(c).off) ? '' : `<button type="button" class="btn" data-off>${old.off ? '恢复' : '归档'}</button>`}</div>`}</form>`;
   const f = box.querySelector('form'), sw = f.querySelector('.swatches'), sync = () => { sw.hidden = !!(f.elements.parent && f.elements.parent.value); };
   sync();
   f.onchange = sync;
   sw.onclick = ev => { const b = ev.target.closest('button'); if (!b) return; color = b.dataset.color; sw.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); };
-  const save = async list => { if (await saveCats(list)) openCats(); };
+  const save = async list => { if (await saveCats(list)) openCats(inBox && state.cats.some(x => x.off)); else f.querySelector('.err').textContent = '保存失败，内容还在，请重试。'; };
   f.onsubmit = ev => {
     ev.preventDefault();
     const name = f.elements.name.value.trim(), parent = f.elements.parent ? f.elements.parent.value : '';
     if (!name) { f.querySelector('.err').textContent = '请填名字。'; return; }
     const obj = { ...(old || { id: uid() }), name, emoji: f.elements.emoji.value.trim(), color, parent: parent || undefined };
-    save(old ? state.cats.map(x => x === old ? obj : x) : [...state.cats, obj]);
+    save(old ? state.cats.map(x => x.id === id ? obj : x) : [...state.cats, obj]);
   };
-  const off = f.querySelector('[data-off]');
-  if (off) off.onclick = () => save(state.cats.map(x => x === old ? { ...x, off: !old.off } : x));
+  const off = f.querySelector('[data-off]'), move = f.querySelector('[data-move]');
+  if (off) off.onclick = () => save(state.cats.map(x => x.id === id ? { ...x, off: !old.off } : x));
+  if (move) move.onclick = () => openMove(id);
+}
+// 迁移数据：把直接记在这个类别上的计时改到另一个类别。它的小类不动；住心固定归玩手机，也不动
+const ownSessions = id => state.sessions.filter(s => s.kind !== 'skip' && catOf(s).id === id);
+function openMove(id) {
+  const box = $('#cats'), n = ownSessions(id).length;
+  box.innerHTML = `<h2>迁移数据</h2><form class="form" novalidate>
+    <p>${catName(catById(id))}<span class="soft move-n">${n} 条</span></p>
+    <label>迁移到<select name="to"><option value="">请选择</option>${catOptions('none').replace('<option value="">无</option>', '')}</select></label>
+    <p class="err" role="alert"></p>
+    <div class="btns"><button type="submit" class="btn main">迁移</button><button type="button" class="btn" data-editcat="${esc(id)}">取消</button></div></form>`;
+  const f = box.querySelector('form'), go = f.querySelector('[type=submit]'), err = t => { f.querySelector('.err').textContent = t; };
+  const self = [...f.elements.to.options].find(o => o.value === id);
+  if (self) self.remove();
+  let sure = false;
+  f.onchange = () => { sure = false; go.textContent = '迁移'; err(''); };
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    const to = f.elements.to.value;
+    if (state.busy) return;
+    if (!n) return err('没有可以迁移的数据。');
+    if (!to) return err('请选类别。');
+    if (!sure) { sure = true; go.textContent = '确认迁移'; return; }
+    let count = 0;
+    const ok = await act(async () => {
+      await reload();   // 先读最新的，不要盖掉别的设备刚改的
+      const t = new Date().toISOString(), list = ownSessions(id).map(s => ({ ...s, cat: to, kind: to === 'phone' ? 'scroll' : 'timer', updatedAt: t }));
+      await Store.putAll('sessions', list);
+      count = list.length;
+    });
+    if (!ok) return err('迁移失败，请重试。');
+    box.close(); toast(`已迁移 ${count} 条到${catById(to).name}`);
+  };
 }
 
 /* ---------- 快捷指令的设置说明 ---------- */
@@ -547,7 +595,7 @@ document.addEventListener('click', async ev => {
   else if (d.period) { state.period = d.period; state.focus = null; renderStats(); }
   else if (d.step) { const a = periodOf(state.period, state.at, +d.step)[0]; state.at = a > state.today ? state.today : a; state.focus = null; renderStats(); }
   else if ('focus' in d) { state.focus = state.focus === d.focus ? null : d.focus; renderStats(); }
-  else if ('cats' in d) openCats();
+  else if ('cats' in d) openCats(d.cats === 'off');
   else if ('editcat' in d) openCat(d.editcat);
   else if (b.closest('#page-goals')) goalClick(d);
   else if (b.id === 'open-setup') openSetup();

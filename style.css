@@ -212,6 +212,10 @@ dialog h2 { font-size: 21px; margin-bottom: 14px; }
 .cat-list { position: relative; }
 .cat-line { display: flex; align-items: center; border-bottom: 1px dashed var(--rule); }
 .cat-row { flex: 1; min-width: 0; min-height: 46px; display: flex; align-items: center; gap: 10px; border: 0; background: none; text-align: left; padding: 4px 2px; }
+.cat-head { display: flex; align-items: center; margin-bottom: 8px; }
+.cat-head h2 { margin: 0; }
+.folder { flex: none; width: 16px; margin: 0 -1px; fill: none; stroke: var(--ink); stroke-width: 1.4; stroke-linejoin: round; }
+.move-n { margin-left: 10px; }
 .cat-kids .cat-row { padding-left: 26px; }
 .cat-row.off span:first-of-type { opacity: .45; }
 .cat-row .soft { margin-left: auto; }
