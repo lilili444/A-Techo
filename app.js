@@ -12,7 +12,7 @@
    时间存 UTC，显示时换成这台设备的当地时间。计时只看开始和结束的时间点，网页关掉也不影响。
    和一卷磁带在同一个域名下：localStorage 如果要用，名字一律以 techo: 开头，免得撞名。
    ============================================================ */
-const APP_VERSION = '0.5.0';   // 和 index.html 里的 ?v= 保持一致
+const APP_VERSION = '0.6.0';   // 和 index.html 里的 ?v= 保持一致
 
 const Store = window.__PLAN_TEST_STORE__ || (() => {
   const cfg = window.JOURNAL_CONFIG || {};
@@ -36,6 +36,9 @@ const Store = window.__PLAN_TEST_STORE__ || (() => {
       for (let i = 0; i < list.length; i += 500) check(await sb.from('plan_records').upsert(list.slice(i, i + 500).map(obj => ({ user_id: userId, store, id: obj.id, data: obj, updated_at: new Date().toISOString() })), { onConflict: 'user_id,store,id' }));
     },
     async del(store, id) { check(await sb.from('plan_records').delete().eq('store', store).eq('id', id)); },
+    async delAll(store, ids) {
+      for (let i = 0; i < ids.length; i += 100) check(await sb.from('plan_records').delete().eq('store', store).in('id', ids.slice(i, i + 100)));
+    },
     async newToken() { return check(await sb.rpc('plan_new_token')); },
   };
 })();
@@ -86,7 +89,7 @@ const DEFAULT_CATS = [
   { id: 'sleep', name: '睡眠', emoji: '🛏️', parent: 'body' },
   { id: 'sport', name: '运动', emoji: '🏃', parent: 'body' },
   { id: 'fun', name: '娱乐', emoji: '🎢', color: COLORS[2] },
-  { id: 'phone', name: '玩手机', emoji: '📱', parent: 'fun' },   // 快捷指令记的都归这里，不能归档
+  { id: 'phone', name: '玩手机', emoji: '📱', parent: 'fun' },   // 快捷指令记的都归这里，不能归档、不能删除
   { id: 'show', name: '看剧', emoji: '📺', parent: 'fun' },
   { id: 'life', name: '琐事', emoji: '🧺', color: COLORS[3] },
 ];
@@ -362,8 +365,8 @@ async function doTimer(what) {
 }
 
 /* ---------- 修改 / 补记 / 删除 ---------- */
-function catOptions(cur) {
-  const opt = (c, pre) => isOff(c) && c.id !== cur ? '' : `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${pre}${catName(c)}</option>`;
+function catOptions(cur, skip) {   // skip：不列出来的那一个
+  const opt = (c, pre) => c.id === skip || (isOff(c) && c.id !== cur) ? '' : `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${pre}${catName(c)}</option>`;
   return (catById(cur) === LOST ? '<option value="">无</option>' : '') + tops(true).map(t => opt(t, '') + kids(t.id, true).map(c => opt(c, '\u3000')).join('')).join('');
 }
 function openEdit(id) {
@@ -502,7 +505,7 @@ function openCat(id) {
     <div class="swatches" role="group" aria-label="颜色">${COLORS.map((x, i) => `<button type="button" data-color="${x}" aria-label="颜色 ${i + 1}" aria-pressed="${x === color}" style="background:${x}"></button>`).join('')}</div>
     <p class="err" role="alert"></p>
     <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-cats="${inBox ? 'off' : ''}">取消</button></div>
-    ${!old ? '' : `<div class="btns"><button type="button" class="btn" data-move>迁移数据</button>${id === 'phone' || kids(id, true).some(x => x.id === 'phone') || (c.parent && topOf(c).off) ? '' : `<button type="button" class="btn" data-off>${old.off ? '恢复' : '归档'}</button>`}</div>`}</form>`;
+    ${!old ? '' : `<div class="btns"><button type="button" class="btn" data-move>迁移数据</button>${id === 'phone' || kids(id, true).some(x => x.id === 'phone') || (c.parent && topOf(c).off) ? '' : `<button type="button" class="btn" data-off>${old.off ? '恢复' : '归档'}</button>`}</div>${id === 'phone' ? '' : '<button type="button" class="btn danger" data-del>删除</button>'}`}</form>`;
   const f = box.querySelector('form'), sw = f.querySelector('.swatches'), sync = () => { sw.hidden = !!(f.elements.parent && f.elements.parent.value); };
   sync();
   f.onchange = sync;
@@ -515,22 +518,23 @@ function openCat(id) {
     const obj = { ...(old || { id: uid() }), name, emoji: f.elements.emoji.value.trim(), color, parent: parent || undefined };
     save(old ? state.cats.map(x => x.id === id ? obj : x) : [...state.cats, obj]);
   };
-  const off = f.querySelector('[data-off]'), move = f.querySelector('[data-move]');
+  const off = f.querySelector('[data-off]'), move = f.querySelector('[data-move]'), del = f.querySelector('[data-del]');
   if (off) off.onclick = () => save(state.cats.map(x => x.id === id ? { ...x, off: !old.off } : x));
   if (move) move.onclick = () => openMove(id);
+  if (del) del.onclick = () => openDelCat(id);
 }
 // 迁移数据：把直接记在这个类别上的计时改到另一个类别。它的小类不动；住心固定归玩手机，也不动
+const moveTo = (list, to) => { const t = new Date().toISOString(); return list.map(s => ({ ...s, cat: to, kind: to === 'phone' ? 'scroll' : 'timer', updatedAt: t })); };
+const moveOptions = id => `<option value="">请选择</option>${catOptions('none', id).replace('<option value="">无</option>', '')}`;
 const ownSessions = id => state.sessions.filter(s => s.kind !== 'skip' && catOf(s).id === id);
 function openMove(id) {
   const box = $('#cats'), n = ownSessions(id).length;
   box.innerHTML = `<h2>迁移数据</h2><form class="form" novalidate>
     <p>${catName(catById(id))}<span class="soft move-n">${n} 条</span></p>
-    <label>迁移到<select name="to"><option value="">请选择</option>${catOptions('none').replace('<option value="">无</option>', '')}</select></label>
+    <label>迁移到<select name="to">${moveOptions(id)}</select></label>
     <p class="err" role="alert"></p>
     <div class="btns"><button type="submit" class="btn main">迁移</button><button type="button" class="btn" data-editcat="${esc(id)}">取消</button></div></form>`;
   const f = box.querySelector('form'), go = f.querySelector('[type=submit]'), err = t => { f.querySelector('.err').textContent = t; };
-  const self = [...f.elements.to.options].find(o => o.value === id);
-  if (self) self.remove();
   let sure = false;
   f.onchange = () => { sure = false; go.textContent = '迁移'; err(''); };
   f.onsubmit = async ev => {
@@ -543,12 +547,49 @@ function openMove(id) {
     let count = 0;
     const ok = await act(async () => {
       await reload();   // 先读最新的，不要盖掉别的设备刚改的
-      const t = new Date().toISOString(), list = ownSessions(id).map(s => ({ ...s, cat: to, kind: to === 'phone' ? 'scroll' : 'timer', updatedAt: t }));
+      const list = moveTo(ownSessions(id), to);
       await Store.putAll('sessions', list);
       count = list.length;
     });
     if (!ok) return err('迁移失败，请重试。');
     box.close(); toast(`已迁移 ${count} 条到${catById(to).name}`);
+  };
+}
+
+// 删除类别。有记录时先选：迁移到别的类别（用它的目标也跟过去），或者一起删掉。它的小类变成大类，颜色不变
+function openDelCat(id) {
+  const box = $('#cats'), old = catById(id), inBox = isOff(old), n = ownSessions(id).length;
+  box.innerHTML = `<h2>删除类别</h2><form class="form" novalidate>
+    <p>${catName(old)}<span class="soft move-n">${n} 条</span></p>
+    ${n ? `<label>数据<select name="to">${moveOptions(id).replace('</option>', '</option><option value="del">一起删除</option><optgroup label="迁移到">')}</optgroup></select></label>` : ''}
+    <p class="err" role="alert"></p>
+    <div class="btns"><button type="submit" class="btn danger">删除</button><button type="button" class="btn" data-editcat="${esc(id)}">取消</button></div></form>`;
+  const f = box.querySelector('form'), go = f.querySelector('[type=submit]'), err = t => { f.querySelector('.err').textContent = t; };
+  let sure = false;
+  f.onchange = () => { sure = false; go.textContent = '删除'; err(''); };
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    if (state.busy) return;
+    const to = n ? f.elements.to.value : '';
+    if (n && !to) return err('请选数据怎么处理。');
+    if (!sure) { sure = true; go.textContent = '确认删除'; return; }
+    let more = false;
+    const ok = await act(async () => {   // 类别最后才删：中间断了，再点一次就能接着做完
+      await reload();
+      const list = ownSessions(id);
+      if (list.length && !to) { more = true; return; }   // 别的设备刚记了新的，要重新选
+      if (to === 'del') await Store.delAll('sessions', list.map(s => s.id));
+      else if (to) {
+        await Store.putAll('sessions', moveTo(list, to));
+        const t = new Date().toISOString();
+        await Store.putAll('goals', state.goals.filter(g => g.cat === id).map(g => ({ ...g, cat: to, updatedAt: t })));
+      }
+      const c = catById(id), cats = state.cats.filter(x => x.id !== id).map(x => x.parent === id ? { ...x, parent: undefined, color: colorOf(c), off: x.off || c.off } : x);
+      await Store.put('meta', { id: 'cats', list: cats, updatedAt: new Date().toISOString() });
+    });
+    if (!ok) return err('删除失败，请重试。');
+    if (more) return openDelCat(id);
+    openCats(inBox && state.cats.some(x => x.off));
   };
 }
 
