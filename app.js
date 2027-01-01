@@ -12,7 +12,7 @@
    时间存 UTC，显示时换成这台设备的当地时间。计时只看开始和结束的时间点，网页关掉也不影响。
    和一卷磁带在同一个域名下：localStorage 如果要用，名字一律以 techo: 开头，免得撞名。
    ============================================================ */
-const APP_VERSION = '0.6.0';   // 和 index.html 里的 ?v= 保持一致
+const APP_VERSION = '0.7.0';   // 和 index.html 里的 ?v= 保持一致
 
 const Store = window.__PLAN_TEST_STORE__ || (() => {
   const cfg = window.JOURNAL_CONFIG || {};
@@ -79,6 +79,9 @@ function errText(e) {
   if (/fetch|network|load failed/i.test(e && e.message)) return '网络不通，保存失败。';
   return '出错了：' + ((e && e.message) || '不知道原因');
 }
+
+// 窗口右上角的叉号。写在内容最后面，免得一打开就选中它
+const closeX = (to = 'data-close', name = '关闭') => `<button type="button" class="x" ${to} aria-label="${name}"></button>`;
 
 /* ---------- 数据 ---------- */
 const COLORS = ['#6fa564', '#c05f45', '#e58bb5', '#3f8fbf', '#e8962a', '#8f74cf', '#a8921f', '#9a9a9a'];
@@ -172,11 +175,12 @@ function render() {
   $('#page-timer').hidden = state.page !== 'timer';
   $('#page-stats').hidden = state.page !== 'stats';
   $('#page-goals').hidden = state.page !== 'goals';
-  if (state.page === 'timer') { renderNow(); renderHeld(); renderDay(); } else if (state.page === 'goals') renderGoals(); else if (state.page === 'habits') renderHabits(); else renderStats();
+  if (state.page === 'timer') { renderNow(); renderDay(); } else if (state.page === 'goals') renderGoals(); else if (state.page === 'habits') renderHabits(); else renderStats();
 }
 const seg = (name, list, cur) => `<div class="seg">${list.map(([v, t]) => `<button type="button" data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
 const chip = (c, on) => `<button type="button" class="chip" data-cat="${esc(c.id)}" aria-pressed="${on}" style="--c:${colorOf(c)}">${catName(c)}</button>`;
 
+const SKIP = '<button type="button" class="btn" data-do="skip">住心</button>';
 function renderNow(force) {
   const box = $('#now'), run = running();
   const key = run ? JSON.stringify([run, catOf(run)]) : JSON.stringify([state.pick, state.cats]);
@@ -190,7 +194,7 @@ function renderNow(force) {
       <p class="clock" id="clock" role="timer"></p>
       <p class="soft">${sameDay(from, state.today) ? '' : md(from) + ' '}${hm(from)} 开始${run.mode === 'down' ? ` · 倒计时 ${run.target} 分钟` : ''}</p>
       ${run.task ? `<p class="task">${esc(run.task)}</p>` : ''}
-      <div class="btns"><button type="button" class="btn main" data-do="stop">停止</button><button type="button" class="btn" data-edit="${esc(run.id)}">修改</button></div></div>`;
+      <div class="btns"><button type="button" class="btn main" data-do="stop">停止</button>${SKIP}</div></div>`;
     return tick();
   }
   const p = state.pick;
@@ -202,10 +206,9 @@ function renderNow(force) {
     <div class="mode">${seg('mode', [['up', '正计时'], ['down', '倒计时']], p.mode)}
     ${p.mode === 'down' ? `<div class="mins">${[5, 15, 25, 45, 60].map(m => `<button type="button" data-mins="${m}" aria-pressed="${m === p.mins}">${m}</button>`).join('')}<label><input id="mins" type="number" inputmode="numeric" min="1" max="720" value="${p.mins}" aria-label="倒计时分钟数">分钟</label></div>` : ''}</div>
     <input id="task" maxlength="200" autocomplete="off" aria-label="备注" placeholder="备注" value="${esc(typed)}">
-    <div class="btns"><button type="button" class="btn main" data-do="start">开始</button></div>`;
+    <div class="btns"><button type="button" class="btn main" data-do="start">开始</button>${SKIP}</div>`;
 }
 const heldToday = () => skipsIn(state.today.getTime(), addDays(state.today, 1).getTime());
-function renderHeld() { if (!$('#held .btn')) $('#held').innerHTML = '<button type="button" class="btn" data-do="skip">住心</button>'; }
 let finishing = false;
 async function tick() {
   const open = state.sessions.find(s => !s.end), el = $('#clock');
@@ -381,8 +384,7 @@ function openEdit(id) {
     <label>${skip ? '时间' : '开始'}<input name="from" type="datetime-local" value="${localInput(from)}"></label>
     ${skip ? '' : `<label>结束<input name="to" type="datetime-local" value="${to ? localInput(to) : ''}"></label>`}
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-close>取消</button></div>
-    ${old ? '<button type="button" class="btn danger" data-del>删除</button>' : ''}</form>`;
+    <div class="btns"><button type="submit" class="btn main">保存</button>${old ? '<button type="button" class="btn danger" data-del>删除</button>' : ''}</div></form>${closeX()}`;
   const f = box.querySelector('form'), err = t => { f.querySelector('.err').textContent = t; };
   // 没动过的时间保留原来的秒数
   const read = (name, d) => { const v = f.elements[name].value; return !v ? null : d && v === localInput(d) ? d : new Date(v); };
@@ -414,11 +416,10 @@ function openCats(inBox) {
   const row = (c, dot) => `<div class="cat-line"><button type="button" class="cat-row" data-editcat="${esc(c.id)}">${dot ? `<i class="dot" style="background:${colorOf(c)}"></i>` : ''}<span>${catName(c)}</span></button>${inBox ? '' : `<button type="button" class="grip" aria-label="拖动排序：${esc(c.name)}"></button>`}</div>`;
   const item = (t, sub) => `<div class="cat-item" data-id="${esc(t.id)}">${row(t, true)}<div class="cat-kids">${sub.map(c => `<div class="cat-item kid" data-id="${esc(c.id)}">${row(c)}</div>`).join('')}</div></div>`;
   box.innerHTML = inBox ? `<div class="cat-head"><button type="button" class="back" data-cats aria-label="返回">←</button><h2>归档</h2></div>
-    <div class="cat-list">${old.map(t => item(t, kids(t.id, true))).join('')}</div>
-    <div class="btns gap"><button type="button" class="btn" data-close>关闭</button></div>`
+    <div class="cat-list">${old.map(t => item(t, kids(t.id, true))).join('')}</div>${closeX()}`
     : `<h2>类别</h2><div class="cat-list" id="cat-list">${tops().map(t => item(t, kids(t.id))).join('')}</div>
     <div class="cat-line"><button type="button" class="cat-row" data-cats="off">${FOLDER}<span>归档</span><span class="soft">${old.length || ''}</span></button></div>
-    <div class="btns gap"><button type="button" class="btn" data-editcat="" aria-label="新类别"><span class="plus">+</span></button><button type="button" class="btn" data-close>关闭</button></div>`;
+    <div class="btns gap"><button type="button" class="btn add" data-editcat="" aria-label="新类别">+</button></div>${closeX()}`;
   if (!box.open) box.showModal();
 }
 const saveOrder = list => list.id === 'habit-list' ? saveHabitOrder() : saveCatOrder();
@@ -499,13 +500,15 @@ function openCat(id) {
   const old = id ? catById(id) : null, inBox = !!old && isOff(old), box = $('#cats'), c = old || { name: '', emoji: '', color: COLORS[tops(true).length % COLORS.length] };
   const hasKids = !!old && kids(id, true).length > 0;
   let color = c.color || colorOf(c);
+  const canOff = old && !(id === 'phone' || kids(id, true).some(x => x.id === 'phone') || (c.parent && topOf(c).off));
+  const moveBtn = old ? '<button type="button" class="btn" data-move>迁移数据</button>' : '';
   box.innerHTML = `<h2>${old ? '类别' : '新类别'}</h2><form class="form" novalidate>
     <div class="pair"><label>图标<input name="emoji" maxlength="8" autocomplete="off" value="${esc(c.emoji)}"></label><label>名字<input name="name" maxlength="20" autocomplete="off" value="${esc(c.name)}"></label></div>
     ${hasKids ? '' : `<label>大类<select name="parent"><option value="">无</option>${tops(true).filter(t => t !== old && (!t.off || t.id === c.parent)).map(t => `<option value="${esc(t.id)}" ${c.parent === t.id ? 'selected' : ''}>${catName(t)}</option>`).join('')}</select></label>`}
     <div class="swatches" role="group" aria-label="颜色">${COLORS.map((x, i) => `<button type="button" data-color="${x}" aria-label="颜色 ${i + 1}" aria-pressed="${x === color}" style="background:${x}"></button>`).join('')}</div>
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-cats="${inBox ? 'off' : ''}">取消</button></div>
-    ${!old ? '' : `<div class="btns"><button type="button" class="btn" data-move>迁移数据</button>${id === 'phone' || kids(id, true).some(x => x.id === 'phone') || (c.parent && topOf(c).off) ? '' : `<button type="button" class="btn" data-off>${old.off ? '恢复' : '归档'}</button>`}</div>${id === 'phone' ? '' : '<button type="button" class="btn danger" data-del>删除</button>'}`}</form>`;
+    ${canOff ? `<div class="btns">${moveBtn}<button type="button" class="btn" data-off>${old.off ? '恢复' : '归档'}</button></div>` : ''}
+    <div class="btns"><button type="submit" class="btn main">保存</button>${canOff ? '' : moveBtn}${old && id !== 'phone' ? '<button type="button" class="btn danger" data-del>删除</button>' : ''}</div></form>${closeX(`data-cats="${inBox ? 'off' : ''}"`, '取消')}`;
   const f = box.querySelector('form'), sw = f.querySelector('.swatches'), sync = () => { sw.hidden = !!(f.elements.parent && f.elements.parent.value); };
   sync();
   f.onchange = sync;
@@ -533,7 +536,7 @@ function openMove(id) {
     <p>${catName(catById(id))}<span class="soft move-n">${n} 条</span></p>
     <label>迁移到<select name="to">${moveOptions(id)}</select></label>
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">迁移</button><button type="button" class="btn" data-editcat="${esc(id)}">取消</button></div></form>`;
+    <div class="btns"><button type="submit" class="btn main">迁移</button></div></form>${closeX(`data-editcat="${esc(id)}"`, '取消')}`;
   const f = box.querySelector('form'), go = f.querySelector('[type=submit]'), err = t => { f.querySelector('.err').textContent = t; };
   let sure = false;
   f.onchange = () => { sure = false; go.textContent = '迁移'; err(''); };
@@ -563,7 +566,7 @@ function openDelCat(id) {
     <p>${catName(old)}<span class="soft move-n">${n} 条</span></p>
     ${n ? `<label>数据<select name="to">${moveOptions(id).replace('</option>', '</option><option value="del">一起删除</option><optgroup label="迁移到">')}</optgroup></select></label>` : ''}
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn danger">删除</button><button type="button" class="btn" data-editcat="${esc(id)}">取消</button></div></form>`;
+    <div class="btns"><button type="submit" class="btn danger">删除</button></div></form>${closeX(`data-editcat="${esc(id)}"`, '取消')}`;
   const f = box.querySelector('form'), go = f.querySelector('[type=submit]'), err = t => { f.querySelector('.err').textContent = t; };
   let sure = false;
   f.onchange = () => { sure = false; go.textContent = '删除'; err(''); };
