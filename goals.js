@@ -2,7 +2,7 @@
    一本手账 · 目标、MY 100（在 app.js 之前加载，共用它里面的 state / Store / act 等，只在用到时才去取；荧光笔 pen() 在 habits.js）
    ------------------------------------------------------------
    goals 一条目标：{ id, title, level: 'year' | 'month' | 'week' | 'day', at 那一段的第一天 'YYYY-MM-DD',
-              type: 'check' 打勾 | 'count' 数量 | 'time' 计时时长 | 'sub' 小目标完成几个 | 'held' 住心次数 | 'habit' 打卡次数,
+              type: 'check' 打勾 | 'count' 数量 | 'time' 计时时长 | 'sub' 小目标完成几个 | 'held' 住心次数（选了类别就只算那一类） | 'habit' 打卡次数,
               target, unit, value（手动记的数量，不含小目标加上来的）, max: true = 时长不超过, cat 类别 id, habit 习惯 id,
               parent 大目标 id, add 完成后给大目标加几, done 手动打勾的时间 | null, createdAt, updatedAt }
               进度都是现算的（progress()），不存
@@ -29,7 +29,7 @@ function progress(g) {
     const ms = parts(a.getTime(), b.getTime()).filter(p => { const c = catOf(p.s); return c.id === g.cat || c.parent === g.cat; }).reduce((n, p) => n + p.to - p.from, 0);
     return { now: ms / 3600000, all: g.target, unit: '小时' };
   }
-  if (g.type === 'held') return { now: skipsIn(a.getTime(), b.getTime()), all: g.target, unit: '次' };
+  if (g.type === 'held') return { now: skipsIn(a.getTime(), b.getTime(), g.cat), all: g.target, unit: '次' };
   if (g.type === 'habit') { const h = habitById(g.habit); return { now: h ? checksIn(h, [a, b]) : 0, all: g.target, unit: '次' }; }
   if (g.type === 'sub') return { now: sub.filter(isDone).length, all: sub.length, unit: '个' };
   return { now: g.done ? 1 : 0, all: 1, unit: '' };
