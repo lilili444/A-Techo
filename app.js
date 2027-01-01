@@ -2,7 +2,7 @@
    一本手账 · 程序逻辑：计时 + 统计 + 各页共用的部分（目标和 MY 100 在 goals.js，打卡在 habits.js）
    ------------------------------------------------------------
    Store：唯一和 Supabase 打交道的地方（plan_records 表，见 supabase/schema.sql）。
-   sessions 一条计时：{ id, kind: 'timer' 普通 | 'scroll' 玩手机 | 'skip' 住心（想玩手机但没玩；归在玩手机下面，只算次数）,
+   sessions 一条计时：{ id, kind: 'timer' 普通 | 'scroll' 玩手机 | 'skip' 住心（想做但没做；归在 cat 那个类别下面，只算次数）,
               cat 类别 id（玩手机的固定是 'phone'，v0.1 的旧记录没有这个字段）, task 备注,
               mode: 'up' 正计时 | 'down' 倒计时, target 倒计时的分钟数,
               start, end（null = 正在计时；skip 的 start 和 end 一样）, createdAt, updatedAt }
@@ -12,7 +12,7 @@
    时间存 UTC，显示时换成这台设备的当地时间。计时只看开始和结束的时间点，网页关掉也不影响。
    和一卷磁带在同一个域名下：localStorage 如果要用，名字一律以 techo: 开头，免得撞名。
    ============================================================ */
-const APP_VERSION = '0.8.0';   // 和 index.html 里的 ?v= 保持一致
+const APP_VERSION = '0.9.0';   // 和 index.html 里的 ?v= 保持一致
 
 const Store = window.__PLAN_TEST_STORE__ || (() => {
   const cfg = window.JOURNAL_CONFIG || {};
@@ -122,7 +122,8 @@ const running = () => state.sessions.find(s => !s.end && Date.now() < limitOf(s)
 // a 到 b 之间的计时段；超出去的部分切掉（跨过半夜的会切成两天）
 const parts = (a, b) => state.sessions.filter(s => s.kind !== 'skip')
   .map(s => ({ s, from: Math.max(a, startOf(s)), to: Math.min(b, endOf(s)) })).filter(p => p.to > p.from);
-const skipsIn = (a, b) => state.sessions.filter(s => s.kind === 'skip' && startOf(s) >= a && startOf(s) < b).length;
+const skipsOf = (a, b) => state.sessions.filter(s => s.kind === 'skip' && startOf(s) >= a && startOf(s) < b);
+const skipsIn = (a, b, cat) => skipsOf(a, b).filter(s => !cat || catOf(s).id === cat || catOf(s).parent === cat).length;   // cat：只算这一类（大类连小类一起）
 
 // 倒计时到点了但还没写上结束时间的：补上
 async function closeExpired() {
@@ -319,9 +320,11 @@ function renderStats() {
       ${habitStats(kind, at, pageWidth($('#page-stats')))}`;
     return;
   }
-  const k = state.period, cur = periodOf(k, state.at), now = sumCats(cur), old = sumCats(beforeOf(k, cur)), held = skipsIn(cur[0].getTime(), cur[1].getTime());
+  const k = state.period, cur = periodOf(k, state.at), now = sumCats(cur), old = sumCats(beforeOf(k, cur)), held = new Map();
+  skipsOf(cur[0].getTime(), cur[1].getTime()).forEach(s => { const id = catOf(s).id; held.set(id, (held.get(id) || 0) + 1); });
+  const stamp = id => held.has(id) ? `<span class="stamp">住心 ${held.get(id)} 次</span>` : '';
   const byTime = (m, m2) => (x, y) => (m.get(y.id) || 0) - (m.get(x.id) || 0) || (m2.get(y.id) || 0) - (m2.get(x.id) || 0);
-  const rows = [...tops(true), LOST].filter(c => now.top.get(c.id) || old.top.get(c.id) || (held && c === topOf(catById('phone')))).sort(byTime(now.top, old.top));
+  const rows = [...tops(true), LOST].filter(c => now.top.get(c.id) || old.top.get(c.id) || [...held.keys()].some(id => topOf(catById(id)) === c)).sort(byTime(now.top, old.top));
   const items = rows.filter(c => now.top.get(c.id)).map(c => ({ c, ms: now.top.get(c.id) }));
   if (!items.some(x => x.c.id === state.focus)) state.focus = null;
   const f = items.find(x => x.c.id === state.focus);
@@ -333,11 +336,11 @@ function renderStats() {
     <div class="ring">${items.length ? donut(items, now.all) : '<svg viewBox="-102 -102 204 204" class="donut" aria-hidden="true"><circle r="80" fill="none" stroke="var(--track)" stroke-width="40"/></svg>'}
       <p>${f ? `<small>${catName(f.c)}</small>` : ''}${span(f ? f.ms : now.all)}</p></div>
     <div class="rows">${rows.map(c => {
-      const n = now.top.get(c.id) || 0, color = colorOf(c), sub = c.id ? kids(c.id, true).filter(x => now.own.get(x.id) || old.own.get(x.id) || (held && x.id === 'phone')).sort(byTime(now.own, old.own)) : [];
-      return `<section class="row"><button type="button" class="big" data-focus="${esc(c.id)}"><span>${catName(c)}</span><span class="soft">${pct(n, now.all)}</span></button>
+      const n = now.top.get(c.id) || 0, color = colorOf(c), sub = c.id ? kids(c.id, true).filter(x => now.own.get(x.id) || old.own.get(x.id) || held.has(x.id)).sort(byTime(now.own, old.own)) : [];
+      return `<section class="row"><button type="button" class="big" data-focus="${esc(c.id)}"><span>${catName(c)}${stamp(c.id)}</span><span class="soft">${pct(n, now.all)}</span></button>
         <p class="cmp">${from(old.top.get(c.id) || 0, n)}</p>
         <div class="track"><i style="width:${now.all ? n / now.all * 100 : 0}%;background:${color}"></i></div>
-        ${sub.map(x => { const m = now.own.get(x.id) || 0; return `<div class="small"><p>${catName(x)} ${pie(m, n, color)}<span class="soft">${pct(m, n)}</span>${x.id === 'phone' && held ? `<span class="stamp">住心 ${held} 次</span>` : ''}</p><p class="cmp">${from(old.own.get(x.id) || 0, m)}</p></div>`; }).join('')}</section>`;
+        ${sub.map(x => { const m = now.own.get(x.id) || 0; return `<div class="small"><p>${catName(x)} ${pie(m, n, color)}<span class="soft">${pct(m, n)}</span>${stamp(x.id)}</p><p class="cmp">${from(old.own.get(x.id) || 0, m)}</p></div>`; }).join('')}</section>`;
     }).join('')}</div>`;
 }
 
@@ -357,8 +360,9 @@ async function doTimer(what) {
     return;
   }
   if (what === 'skip') {
-    const s = { ...make('phone', '', t, t), kind: 'skip' };
-    if (await act(() => Store.put('sessions', s))) toast(`住心 +1，今天第 ${heldToday()} 次`);
+    const cat = running() ? 'phone' : state.pick.cat;   // 记在选中的小类上；正在计时的时候没有选中的，记在玩手机
+    const s = { ...make(cat, '', t, t), kind: 'skip' };
+    if (await act(() => Store.put('sessions', s))) toast(`${catById(cat).name} 住心 +1，今天第 ${heldToday()} 次`);
     return;
   }
   const p = state.pick, task = $('#task').value.trim();
@@ -386,7 +390,7 @@ function openEdit(id) {
   const to = old ? (old.end ? new Date(old.end) : null) : new Date(from.getTime() + 1800000);
   const skip = !!old && old.kind === 'skip', box = $('#edit');
   box.innerHTML = `<h2>${skip ? '住心' : old ? '修改' : '补记'}</h2><form class="form" novalidate>
-    ${skip ? '' : `<label>类别<select name="cat">${catOptions(cat)}</select></label>`}
+    <label>类别<select name="cat">${catOptions(cat)}</select></label>
     <label>备注<input name="task" maxlength="200" autocomplete="off" value="${esc(old ? old.task : '')}"></label>
     <label>${skip ? '时间' : '开始'}<input name="from" type="datetime-local" value="${localInput(from)}"></label>
     ${skip ? '' : `<label>结束<input name="to" type="datetime-local" value="${to ? localInput(to) : ''}"></label>`}
@@ -402,7 +406,7 @@ function openEdit(id) {
     if (!b && !live) return err('请填结束时间。');
     if (a > new Date() || (b && b > new Date())) return err('时间不能在以后。');
     if (b && !skip && b <= a) return err('结束要比开始晚。');
-    const id2 = skip ? cat : f.elements.cat.value;
+    const id2 = f.elements.cat.value;
     const obj = { ...(old || make(id2)), kind: skip ? 'skip' : id2 === 'phone' ? 'scroll' : 'timer', cat: id2, task: f.elements.task.value.trim(), start: a.toISOString(), end: b ? b.toISOString() : null, updatedAt: new Date().toISOString() };
     if (await act(() => Store.put('sessions', obj))) box.close(); else err('保存失败，内容还在，请重试。');
   };
@@ -533,10 +537,10 @@ function openCat(id) {
   if (move) move.onclick = () => openMove(id);
   if (del) del.onclick = () => openDelCat(id);
 }
-// 迁移数据：把直接记在这个类别上的计时改到另一个类别。它的小类不动；住心固定归玩手机，也不动
-const moveTo = (list, to) => { const t = new Date().toISOString(); return list.map(s => ({ ...s, cat: to, kind: to === 'phone' ? 'scroll' : 'timer', updatedAt: t })); };
+// 迁移数据：把直接记在这个类别上的计时和住心改到另一个类别。它的小类不动
+const moveTo = (list, to) => { const t = new Date().toISOString(); return list.map(s => ({ ...s, cat: to, kind: s.kind === 'skip' ? 'skip' : to === 'phone' ? 'scroll' : 'timer', updatedAt: t })); };
 const moveOptions = id => `<option value="">请选择</option>${catOptions('none', id).replace('<option value="">无</option>', '')}`;
-const ownSessions = id => state.sessions.filter(s => s.kind !== 'skip' && catOf(s).id === id);
+const ownSessions = id => state.sessions.filter(s => catOf(s).id === id);
 function openMove(id) {
   const box = $('#cats'), n = ownSessions(id).length;
   box.innerHTML = `<h2>迁移数据</h2><form class="form" novalidate>
