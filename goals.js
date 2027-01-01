@@ -74,7 +74,7 @@ function renderGoals() {
     <div class="bar-head"><h2>${periodName(k, cur)}</h2>${back}
       <div class="arrows"><button type="button" data-gstep="-1" aria-label="往前">←</button><button type="button" data-gstep="1" aria-label="往后">→</button></div></div>
     ${list.length ? `<ul class="goals">${list.map(g => goalHTML(g)).join('')}</ul>` : ''}
-    <div class="btns"><button type="button" class="btn${list.length ? '' : ' main'}" data-newgoal aria-label="新目标">+</button></div>
+    <div class="btns"><button type="button" class="btn add" data-newgoal aria-label="新目标">+</button></div>
     ${wishEntry()}`;
 }
 const putGoal = g => Store.put('goals', { ...g, updatedAt: new Date().toISOString() });
@@ -99,8 +99,7 @@ function openGoal(g, isNew) {
     <label>上级目标<select name="parent"></select></label>
     <label data-for="add"><span class="add-n"></span><input name="add" type="number" inputmode="decimal" min="0" step="any" value="${g.add ?? 1}"></label>
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-close>取消</button></div>
-    ${isNew ? '' : '<button type="button" class="btn danger" data-del>删除</button>'}</form>`;
+    <div class="btns"><button type="submit" class="btn main">保存</button>${isNew ? '' : '<button type="button" class="btn danger" data-del>删除</button>'}</div></form>${closeX()}`;
   const f = box.querySelector('form'), el = f.elements, err = t => { f.querySelector('.err').textContent = t; };
   let parent = g.parent || '';
   const sync = () => {
@@ -133,7 +132,7 @@ function openGoal(g, isNew) {
   };
   const del = f.querySelector('[data-del]');
   if (del) del.onclick = async () => {
-    if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = hasSub ? '确认删除（保留小目标）' : '确认删除'; return; }
+    if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = '确认删除'; if (hasSub) err('小目标会保留。'); return; }
     if (await act(() => Store.del('goals', g.id))) { box.close(); toast('已删除'); }
   };
   box.showModal();
@@ -152,7 +151,7 @@ function openPlus(g) {
   box.innerHTML = `<h2>${esc(g.title)}</h2><form class="form" novalidate>
     <label>数量${g.unit ? `（${esc(g.unit)}）` : ''}<input name="n" type="number" inputmode="decimal" min="0" step="any" value="1"></label>
     <p class="soft">${num(p.now)} / ${num(p.all)} ${esc(p.unit)}</p><p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">确定</button><button type="button" class="btn" data-close>取消</button></div></form>`;
+    <div class="btns"><button type="submit" class="btn main">确定</button></div></form>${closeX()}`;
   const f = box.querySelector('form');
   f.onsubmit = async ev => {
     ev.preventDefault();
@@ -235,9 +234,7 @@ function openWish(id) {
     <label>名字<input name="title" maxlength="80" autocomplete="off" value="${esc(w.title)}"></label>
     ${g ? '' : `<label>完成日期<input name="done" type="date" value="${w.done || ''}"></label>`}
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-close>取消</button></div>
-    <button type="button" class="btn" data-goal-of>${g ? '查看目标' : '设为目标'}</button>
-    <button type="button" class="btn danger" data-del>删除</button></form>`;
+    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" data-goal-of>${g ? '查看目标' : '设为目标'}</button><button type="button" class="btn danger" data-del>删除</button></div></form>${closeX()}`;
   const f = box.querySelector('form'), err = t => { f.querySelector('.err').textContent = t; };
   const read = () => ({ ...w, title: f.elements.title.value.trim(), done: g ? w.done : f.elements.done.value || null });
   f.onsubmit = async ev => {

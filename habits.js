@@ -58,7 +58,7 @@ function dayButton(h, d, text) {
 }
 function renderHabits() {
   const box = $('#page-habits'), cur = periodOf('month', state.hat), h = state.habit && habitById(state.habit);
-  if (!state.habits.length) { box.innerHTML = '<div class="btns"><button type="button" class="btn main" data-edit-habit="" aria-label="新习惯"><span class="plus">+</span></button></div>'; return; }
+  if (!state.habits.length) { box.innerHTML = '<div class="btns"><button type="button" class="btn add" data-edit-habit="" aria-label="新习惯">+</button></div>'; return; }
   const head = `<div class="bar-head"><h2>${periodName('month', cur)}</h2>
       <div class="arrows"><button type="button" data-hstep="-1" aria-label="上个月">←</button><button type="button" data-hstep="1" aria-label="下个月" ${cur[1] > state.today ? 'disabled' : ''}>→</button></div></div>`;
   box.innerHTML = h ? habitMonth(h, cur, head, pageWidth(box)) : head + habitTable(cur, pageWidth(box));
@@ -113,7 +113,7 @@ function habitStats(k, cur, width) {
 function openHabits() {
   const box = $('#habits');
   box.innerHTML = `<h2>习惯</h2><div class="cat-list" id="habit-list">${habitList(true).map(h => `<div class="cat-item" data-id="${esc(h.id)}"><div class="cat-line"><button type="button" class="cat-row${h.off ? ' off' : ''}" data-edit-habit="${esc(h.id)}"><i class="dot" style="background:${esc(h.color)}"></i><span>${esc(h.name)}</span><span class="soft">${h.off ? '停用' : freqName(h)}</span></button><button type="button" class="grip" aria-label="拖动排序：${esc(h.name)}"></button></div></div>`).join('')}</div>
-    <div class="btns gap"><button type="button" class="btn" data-edit-habit="" aria-label="新习惯"><span class="plus">+</span></button><button type="button" class="btn" data-close>关闭</button></div>`;
+    <div class="btns gap"><button type="button" class="btn add" data-edit-habit="" aria-label="新习惯">+</button></div>${closeX()}`;
   if (!box.open) box.showModal();
 }
 async function saveHabitOrder() {
@@ -131,8 +131,7 @@ function openHabit(id) {
       <label class="times">次数<input name="times" type="number" inputmode="numeric" min="1" max="31" value="${h.times || 1}"></label></div>
     <div class="swatches" role="group" aria-label="颜色">${COLORS.map((x, i) => `<button type="button" data-color="${x}" aria-label="颜色 ${i + 1}" aria-pressed="${x === color}" style="background:${x}"></button>`).join('')}</div>
     <p class="err" role="alert"></p>
-    <div class="btns"><button type="submit" class="btn main">保存</button><button type="button" class="btn" ${fromList ? 'data-habits' : 'data-close'}>取消</button></div>
-    ${!old ? '' : used || old.off ? `<button type="button" class="btn" data-off>${old.off ? '启用' : '停用'}</button>` : '<button type="button" class="btn danger" data-del>删除</button>'}</form>`;
+    <div class="btns"><button type="submit" class="btn main">保存</button>${!old ? '' : used || old.off ? `<button type="button" class="btn" data-off>${old.off ? '启用' : '停用'}</button>` : '<button type="button" class="btn danger" data-del>删除</button>'}</div></form>${closeX(fromList ? 'data-habits' : 'data-close', '取消')}`;
   const f = box.querySelector('form'), el = f.elements, err = t => { f.querySelector('.err').textContent = t; };
   const sync = () => { f.querySelector('.times').hidden = el.per.value === 'day'; };
   f.onchange = sync; sync();
