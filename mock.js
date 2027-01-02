@@ -40,7 +40,7 @@
   habit('read', '阅读', '#c05f45', 'day', 1, (w, i) => i * i % 11 % 4 !== 3);
   habit('sleep', '早睡', '#8f74cf', 'day', 1, (w, i) => i % 13 > 5 && i % 5);
   habit('draw', '画画', '#e8962a', 'week', 2, (w, i) => w === 3 || w === 0 && i % 4);
-  goal('y4', 'year', '攀岩 52 次', 'habit', { target: 52, habit: 'climb' });
+  goal('y4', 'year', '攀岩', 'habit', { target: 50, habit: 'climb', every: 'week' });
   [['去海边看一次日出'], ['攀岩 V4', `${y}-01-07`], ['读 24 本书'], ['拍一次生日写真', `${y}-01-05`], ['学会游泳'], ['给腊肠狗画一本小书，要有封面、扉页和一点点故事', `${y}-01-02`], ['去露营']].forEach(([title, done], i) => db.wishes.set('q' + i, { id: 'q' + i, year: y, title, done: done || null, createdAt: `2027-01-01T00:00:0${i}Z` }));
   window.__PLAN_TEST_STORE__ = {
     ready: true, session: async () => true, login: async () => {},
