@@ -12,7 +12,7 @@
    时间存 UTC，显示时换成这台设备的当地时间。计时只看开始和结束的时间点，网页关掉也不影响。
    和一卷磁带在同一个域名下：localStorage 如果要用，名字一律以 techo: 开头，免得撞名。
    ============================================================ */
-const APP_VERSION = '0.9.0';   // 和 index.html 里的 ?v= 保持一致
+const APP_VERSION = '0.10.0';   // 和 index.html 里的 ?v= 保持一致
 
 const Store = window.__PLAN_TEST_STORE__ || (() => {
   const cfg = window.JOURNAL_CONFIG || {};

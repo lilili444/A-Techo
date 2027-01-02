@@ -4,6 +4,7 @@
    goals 一条目标：{ id, title, level: 'year' | 'month' | 'week' | 'day', at 那一段的第一天 'YYYY-MM-DD',
               type: 'check' 打勾 | 'count' 数量 | 'time' 计时时长 | 'sub' 小目标完成几个 | 'held' 住心次数（选了类别就只算那一类） | 'habit' 打卡次数,
               target, unit, value（手动记的数量，不含小目标加上来的）, max: true = 时长不超过, cat 类别 id, habit 习惯 id,
+              every: 'week' | 'month' | null = 打卡按周 / 月算，那一周 / 月做够了才加 1，最多加 1,
               parent 大目标 id, add 完成后给大目标加几, done 手动打勾的时间 | null, createdAt, updatedAt }
               进度都是现算的（progress()），不存
    wishes MY 100 里的一件：{ id, year, title, done 'YYYY-MM-DD' | null, goal 变成的目标 id, createdAt, updatedAt }
@@ -18,6 +19,15 @@ const goalById = id => state.goals.find(g => g.id === id);
 const goalSpan = g => periodOf(g.level, keyDate(g.at));
 const subGoals = g => state.goals.filter(x => x.parent === g.id).sort((a, b) => RANK[b.level] - RANK[a.level] || a.at.localeCompare(b.at) || a.createdAt.localeCompare(b.createdAt));
 const goalColor = g => g.type === 'habit' && habitById(g.habit) ? habitById(g.habit).color : g.cat ? colorOf(catById(g.cat)) : LOST.color;
+const EVERY = { week: '周', month: '个月' };
+// 这一段里的每一周 / 每一月。跨年、跨月的那一周只算一次：看星期四在哪边，也就是哪边占的天数多
+function everyIn(every, [a, b]) {
+  const out = [];
+  for (let p = periodOf(every, a); p[0] < b; p = periodOf(every, p[0], 1)) { const mid = every === 'week' ? addDays(p[0], 3) : p[0]; if (mid >= a && mid < b) out.push(p); }
+  return out;
+}
+// 做够：和习惯自己的频率一样时，看习惯要求几次；不一样时，至少 1 次
+const keptIn = (h, every, sp) => everyIn(every, sp).filter(p => checksIn(h, p) >= (h.per === every ? h.times : 1)).length;
 const num = n => String(Math.round(n * 10) / 10);
 const sameUnit = (g, up) => g.type === 'count' && (g.unit || '') === (up.unit || '');
 // 小目标给上级（数量）加多少：单位一样就把数量直接加上去，不一样就等它完成时加 add（默认 1）
@@ -30,7 +40,7 @@ function progress(g) {
     return { now: ms / 3600000, all: g.target, unit: '小时' };
   }
   if (g.type === 'held') return { now: skipsIn(a.getTime(), b.getTime(), g.cat), all: g.target, unit: '次' };
-  if (g.type === 'habit') { const h = habitById(g.habit); return { now: h ? checksIn(h, [a, b]) : 0, all: g.target, unit: '次' }; }
+  if (g.type === 'habit') { const h = habitById(g.habit); return { now: !h ? 0 : g.every ? keptIn(h, g.every, [a, b]) : checksIn(h, [a, b]), all: g.target, unit: EVERY[g.every] || '次' }; }
   if (g.type === 'sub') return { now: sub.filter(isDone).length, all: sub.length, unit: '个' };
   return { now: g.done ? 1 : 0, all: 1, unit: '' };
 }
@@ -90,7 +100,8 @@ function openGoal(g, isNew) {
     <div class="pair even"><label>级别<select name="level">${[['year', '年'], ['month', '月'], ['week', '周'], ['day', '日']].map(([v, t]) => `<option value="${v}" ${v === g.level ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label><span class="when"></span><input name="at" type="date" value="${g.at}"></label></div>
     <label>进度<select name="type">${TYPES.map(([v, t]) => `<option value="${v}" ${v === g.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-    <label data-for="habit">习惯<select name="habit">${habitList(true).filter(h => !h.off || h.id === g.habit).map(h => `<option value="${esc(h.id)}" ${h.id === g.habit ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select></label>
+    <div class="pair even" data-for="habit"><label>习惯<select name="habit">${habitList(true).filter(h => !h.off || h.id === g.habit).map(h => `<option value="${esc(h.id)}" ${h.id === g.habit ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select></label>
+      <label>频率<select name="every"></select></label></div>
     <div class="pair even" data-for="count time held habit"><label><span class="goal-n"></span><input name="target" type="number" inputmode="decimal" min="0" step="any" value="${g.target ?? ''}"></label>
       <label data-for="count">单位<input name="unit" maxlength="8" autocomplete="off" value="${esc(g.unit)}"></label></div>
     <label data-for="count">${hasSub ? '已完成（小目标除外）' : '已完成'}<input name="value" type="number" inputmode="decimal" min="0" step="any" value="${g.value || 0}"></label>
@@ -101,11 +112,16 @@ function openGoal(g, isNew) {
     <p class="err" role="alert"></p>
     <div class="btns"><button type="submit" class="btn main">保存</button>${isNew ? '' : '<button type="button" class="btn danger" data-del>删除</button>'}</div></form>${closeX()}`;
   const f = box.querySelector('form'), el = f.elements, err = t => { f.querySelector('.err').textContent = t; };
-  let parent = g.parent || '';
+  let parent = g.parent || '', every = g.every || '', filled = '';   // filled：自动填的目标数，她改过就不再动
   const sync = () => {
     const level = el.level.value, type = el.type.value, day = el.at.value ? keyDate(el.at.value) : state.today, [a, b] = periodOf(level, day);
     f.querySelector('.when').textContent = periodName(level, [a, b]);
-    f.querySelector('.goal-n').textContent = type === 'time' ? '目标（小时）' : type === 'held' || type === 'habit' ? '目标（次）' : '目标';
+    // 频率只能选比目标级别小的
+    const can = [['', '不限'], ['week', '每周'], ['month', '每月']].filter(([v]) => !v || RANK[v] < RANK[level]);
+    if (!can.some(([v]) => v === every)) every = '';
+    el.every.innerHTML = can.map(([v, t]) => `<option value="${v}" ${v === every ? 'selected' : ''}>${t}</option>`).join('');
+    if (el.target.value === filled) el.target.value = filled = type === 'habit' && every ? String(everyIn(every, [a, b]).length) : '';
+    f.querySelector('.goal-n').textContent = type === 'time' ? '目标（小时）' : type === 'held' ? '目标（次）' : type === 'habit' ? `目标（${EVERY[every] || '次'}）` : '目标';
     // 大目标只能选更高一级、时间有重合的，所以不会绕成一圈
     const ups = state.goals.filter(x => x.id !== g.id && RANK[x.level] > RANK[level] && (x.id === parent || (goalSpan(x)[0] < b && goalSpan(x)[1] > a)));
     el.parent.innerHTML = '<option value="">无</option>' + ups.map(x => `<option value="${esc(x.id)}" ${x.id === parent ? 'selected' : ''}>${shortSpan(x)} ${esc(x.title)}</option>`).join('');
@@ -113,7 +129,7 @@ function openGoal(g, isNew) {
     if (add) f.querySelector('.add-n').textContent = `完成后上级增加${up.unit ? `（${up.unit}）` : ''}`;
     f.querySelectorAll('[data-for]').forEach(x => { const w = x.dataset.for.split(' '); x.hidden = !(w.includes(type) || (add && w.includes('add'))); });
   };
-  f.onchange = ev => { if (ev.target === el.parent) parent = el.parent.value; sync(); };
+  f.onchange = ev => { if (ev.target === el.parent) parent = el.parent.value; if (ev.target === el.every) every = el.every.value; sync(); };
   f.oninput = ev => { if (ev.target === el.unit) sync(); };
   sync();
   f.onsubmit = async ev => {
@@ -127,7 +143,7 @@ function openGoal(g, isNew) {
     if (hasSub && subGoals(g).some(x => RANK[x.level] >= RANK[level])) return err('级别要高于它的小目标。');
     const obj = { ...g, title, type, level, at: dateKey(periodOf(level, keyDate(el.at.value))[0]), cat: el.cat.value || null, parent: el.parent.value || null,
       target: type === 'check' || type === 'sub' ? null : target, unit: type === 'count' ? el.unit.value.trim() : '', value: type === 'count' ? Math.max(0, +el.value.value || 0) : 0,
-      max: type === 'time' && el.max.checked, habit: type === 'habit' ? el.habit.value : null, add: Math.max(0, el.add.value === '' ? 1 : +el.add.value) };
+      max: type === 'time' && el.max.checked, habit: type === 'habit' ? el.habit.value : null, every: type === 'habit' && every || null, add: Math.max(0, el.add.value === '' ? 1 : +el.add.value) };
     if (await act(() => putGoal(obj))) { if (obj.parent) state.open.add(obj.parent); box.close(); render(); } else err('保存失败，内容还在，请重试。');
   };
   const del = f.querySelector('[data-del]');
